@@ -43,6 +43,6 @@ const Finder = (() => {
 if (typeof module !== 'undefined') module.exports = Finder;
 else { let c, g; onmessage = ({ data: d }) => {
   let px = d.px; if (d.pic) { if (!c) { c = new OffscreenCanvas(1, 1); g = c.getContext('2d', { willReadFrequently: true }); } c.width = d.w; c.height = d.h; g.drawImage(d.pic, 0, 0, d.w, d.h); d.pic.close(); px = g.getImageData(0, 0, d.w, d.h).data; }
-  let hot = 0, all = 0; for (let i = 1; i < px.length; i += 64) { all++; if (px[i] > 251) hot++; }
-  postMessage({ f: Finder(px, d.w, d.h), hot: hot / all }); // hot: how much of the picture is burnt out to white
+  let hot = 0, lit = 0, all = 0; for (let i = 1; i < px.length; i += 64) { all++; if (px[i] > 235) { lit++; if (px[i] > 251) hot++; } }
+  postMessage({ f: Finder(px, d.w, d.h), hot: hot / all, lit: lit / all }); // how much of the picture is burnt out to white, and how much is so bright that it may be
 }; }
