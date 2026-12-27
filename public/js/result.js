@@ -28,5 +28,14 @@ const Result = (() => {
     into.classList.remove('fresh'); void into.offsetWidth; into.classList.add('fresh', 'landed'); into.replaceChildren(el(`span.badge.${kind}`, { svg: ic }), el('h1', title), ...[sub && el('p.sub', sub), r.class && el('div.panel.facts', [['Class', r.class], ['Professor', r.professor], r.name && ['Student', `${r.name}, ${r.roll}`], r.at && ['Time', NT.when(r.at)]].filter(Boolean).map(([k, v]) => el('div', el('span.mut', k), el('b', v)))), more].flat().filter(Boolean)); if (r.result === 'present') setTimeout(confetti, 280, into.querySelector('.badge'));
     const h = into.querySelector('h1'); if (classes) classes.then(l => { const c = l.find(c => c.id === r.room); if (c && perfect(c) && h.isConnected) h.after(el('p.run.star', { svg: 'star' }, `Perfect so far, ${c.present} of ${c.held}`)); }, () => {});
   };
-  return Object.assign(show, { perfect });
+  // Marked just now: a ring runs around Done, and when it is full Attendance opens by itself. A touch stops it, and so does a list that did not load.
+  const WAIT = 2500;
+  function onward(btn, area, ready, go) {
+    const g = 5, w = btn.offsetWidth + 2 * g, h = btn.offsetHeight + 2 * g, r = h / 2 - 1.5, make = (n, a) => { const x = document.createElementNS('http://www.w3.org/2000/svg', n); for (const k in a) x.setAttribute(k, a[k]); return x; };
+    const d = `M${w / 2} 1.5H${w - 1.5 - r}a${r} ${r} 0 0 1 0 ${2 * r}H${1.5 + r}a${r} ${r} 0 0 1 0 ${-2 * r}Z`, ring = make('svg', { class: 'ring', width: w, height: h, viewBox: `0 0 ${w} ${h}`, 'aria-hidden': 'true' });
+    ring.append(make('path', { d }), make('path', { d, pathLength: 1 })); btn.style.position = 'relative'; btn.append(ring);
+    let held = false; const stop = () => { held = true; ring.remove(); }; area.onpointerdown = stop;
+    Promise.all([ready, new Promise(r => setTimeout(r, WAIT))]).then(() => { if (held || !btn.isConnected || document.hidden) return stop(); go(); }, stop);
+  }
+  return Object.assign(show, { perfect, onward });
 })();

@@ -1,8 +1,8 @@
 // Keeps the student pages on the phone, so the scanner opens even on a weak
 // network. Attendance itself always goes to the server and is never cached.
 // Files changed? Give NAME the next number, or phones keep the old ones. The tests check this against the line below.
-// shell: cb2d143bf36f
-const NAME = 'nt5-57', SHELL = ['/student', '/s', '/css/app.css', '/fonts/inter.woff2', '/css/student.css', '/js/common.js', '/js/help.js', '/js/passkey.js', '/js/student.js', '/js/finder.js', '/js/scan.js', '/js/result.js', '/js/install.js', '/vendor/jsqr-1.4.0.js', '/img/logo.svg'];
+// shell: 1db8f09a20c6
+const NAME = 'nt5-58', SHELL = ['/student', '/s', '/css/app.css', '/fonts/inter.woff2', '/css/student.css', '/js/common.js', '/js/help.js', '/js/passkey.js', '/js/student.js', '/js/finder.js', '/js/scan.js', '/js/result.js', '/js/install.js', '/vendor/jsqr-1.4.0.js', '/img/logo.svg'];
 self.addEventListener('install', e => e.waitUntil(caches.open(NAME).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== NAME).map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

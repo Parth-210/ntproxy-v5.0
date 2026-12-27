@@ -72,11 +72,11 @@
   }
 
   /* Reading the QR: the phone's own reader where it has one, else the bundled library. Harsh: light grey on white is pulled apart first. */
-  async function reader() {
+  async function reader(plain) {
     const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
     // The picture, or only its middle when it is enlarged without a real camera zoom.
     const part = (v, by, most, filter = 'none') => { const w = v.videoWidth / by, h = v.videoHeight / by, k = Math.min(1, most / Math.min(w, h)); c.width = w * k; c.height = h * k; g.filter = filter; g.drawImage(v, (v.videoWidth - w) / 2, (v.videoHeight - h) / 2, w, h, 0, 0, c.width, c.height); return c; };
-    if ('BarcodeDetector' in window && (await BarcodeDetector.getSupportedFormats().catch(() => [])).includes('qr_code')) { const d = new BarcodeDetector({ formats: ['qr_code'] }); return async (v, by, harsh) => { if (!harsh && by <= 1) return (await d.detect(v))[0]?.rawValue; return (await d.detect(part(v, by, 1080, harsh ? 'brightness(.64) contrast(3)' : 'none')))[0]?.rawValue; }; }
+    if (!plain && 'BarcodeDetector' in window && (await BarcodeDetector.getSupportedFormats().catch(() => [])).includes('qr_code')) { const d = new BarcodeDetector({ formats: ['qr_code'] }); return async (v, by, harsh) => { if (!harsh && by <= 1) return (await d.detect(v))[0]?.rawValue; return (await d.detect(part(v, by, 1080, harsh ? 'brightness(.64) contrast(3)' : 'none')))[0]?.rawValue; }; }
     if (!window.jsQR) return null;
     return async (v, by, harsh) => { part(v, by, 720); const px = g.getImageData(0, 0, c.width, c.height).data; if (harsh) for (let i = 0; i < px.length; i++) px[i] = (px[i] - 150) * 2.4; return jsQR(px, c.width, c.height, { inversionAttempts: 'dontInvert' })?.data; };
   }
@@ -140,7 +140,7 @@
       if (p) p.onchange = () => { if (!mine.off && p.state !== 'denied') open('scan'); }; // allowed in the settings: carry on by itself
       loud('camera', 'Allow the camera', "NTProxy can't scan without it, so you can't be marked present.", can && !Help.ios ? '' : Help.camera(system), el('button.btn', { onclick: () => (Help.ios ? location.reload() : open('scan')) }, can || Help.ios ? 'Allow camera' : "I've allowed it")); navigator.vibrate?.([120, 80, 120]);
     }
-    const read = await reader(); if (mine.off) return;
+    let read = await reader(); if (mine.off) return;
     if (!navigator.mediaDevices?.getUserMedia) return loud('scan', Help.app || !Help.chrome ? 'Open NTProxy in ' + (Help.ios ? 'Safari' : 'Chrome') : 'Update Chrome', "This browser can't use the camera." + (Help.ios ? ' Copy the link and paste it in Safari.' : ''), '', el('div', Help.browser().filter(n => n.classList.contains('btn'))));
     if (!read) return say("Use your phone's camera app", "It opens NTProxy when you point it at the QR code. This browser can't scan by itself.");
     say('Starting the camera', '');
@@ -153,12 +153,17 @@
     if (mine.off) return mine.stream.getTracks().forEach(t => t.stop());
     mine.stream.getVideoTracks()[0].onended = () => { if (!mine.off) open('scan'); }; // a call or another app took the camera, or it was blocked meanwhile
     const v = el('video', { playsinline: true, muted: true, autoplay: true }); v.muted = true; v.srcObject = mine.stream; const z = zoomer(v, mine.stream.getVideoTracks()[0], box), note = el('p.note', { role: 'status', hidden: true });
-    let line, tries = 0; box.replaceChildren(v, note, z.box); tip.replaceChildren(el('b', AIM)); await v.play().catch(() => {}); running(mine, tip);
+    let line, tries = 0, wrong = 0, moved = performance.now() + 4000; const tick = () => { moved = performance.now(); if (!mine.off) v.requestVideoFrameCallback(tick); }; v.requestVideoFrameCallback?.(tick); box.replaceChildren(v, note, z.box); tip.replaceChildren(el('b', AIM)); await v.play().catch(() => {}); running(mine, tip);
     // A class is waiting and nothing was read for a while: offer help, without stopping the scan.
     const since = Date.now(), stuck = setInterval(() => { if (mine.off) return clearInterval(stuck); if (mine.need && Date.now() - since > 12e3) { clearInterval(stuck); box.append(el('button.cant', { onclick: () => { v.pause(); stop(); trouble(); } }, "Can't scan?")); } }, 1000);
     let hide; const warn = t => { if (note.textContent !== t) note.textContent = t; note.hidden = false; clearTimeout(hide); hide = setTimeout(() => { note.hidden = true; }, 3000); }; mine.warn = warn;
     while (!mine.off) {
-      const t = v.readyState >= 2 && await read(v, z.by, z.harsh && ++tries % 2).catch(() => null), m = t && t.startsWith(location.origin.toUpperCase() + '/S#') && /#([0-9A-Z]{35})$/.exec(t);
+      // Some phones have a reader that fails or never answers. Then the bundled one takes over.
+      const t = v.readyState >= 2 && await Promise.race([read(v, z.by, z.harsh && ++tries % 2).then(x => { wrong = 0; return x; }, () => { wrong++; }), new Promise(r => setTimeout(r, 2500, HUNG))]); if (mine.off) return;
+      if (t === HUNG) wrong += 3; if (wrong > 5) { wrong = 0; read = await reader(true) || read; } if (t === HUNG) continue;
+      // A picture that stands still is a camera that stopped. It is started again, but not for ever.
+      if (v.requestVideoFrameCallback && performance.now() - moved > 4000 && !document.hidden && thaws < 3) { thaws++; return open('scan'); }
+      const m = t && t.startsWith(location.origin.toUpperCase() + '/S#') && /#([0-9A-Z]{35})$/.exec(t);
       // Any other QR code stops the scan and shows what is in it. One that was just closed is left alone until it is out of the picture.
       if (t && !m) { if (t !== closed.text || performance.now() - closed.at > 1200) { v.pause(); stop(); return other(t); } closed.at = performance.now(); }
       // The code on the screen changes all the time, so one that comes back is a photo of it.
@@ -169,7 +174,7 @@
       await new Promise(r => setTimeout(r, 60));
     }
   }
-  const AIM = 'Point at the QR code';
+  const AIM = 'Point at the QR code', HUNG = {}; let thaws = 0;
   // Says which of the student's own classes is running. The camera stays on either way.
   async function running(mine, tip) {
     while (!mine.off) {
@@ -199,15 +204,9 @@
     d.append(el('span.badge', { svg: url ? 'link' : 'scan' }), el('h1', url ? 'Link found' : pay ? 'Payment QR code' : 'Text found'), el('p.sub', pay ? 'Pay with your UPI app. ' : '', 'This is not an attendance QR code.'), el('div.panel.what', url && el('b', url.host), el('p', text)), url ? el('a.btn.wide', { href: url.href, target: '_blank', rel: 'noopener noreferrer' }, 'Open link') : '', copy, el('button.link', { onclick: () => leave(MS) }, 'Scan again'));
     navigator.vibrate?.(40); sheet.replaceChildren(d); rise(() => { closed = { text, at: performance.now() + 1500 }; open('scan'); });
   }
-  // Marked just now: a moment for the tick, then Attendance opens by itself. A touch keeps the result open until Done, and so does a list that did not load.
-  function onward(ready) {
-    const mine = layer; let held = false; sheet.onpointerdown = () => { held = true; };
-    Promise.all([ready, new Promise(r => setTimeout(r, 1400))]).then(() => {
-      if (held || layer !== mine || document.hidden) return; leave(MS);
-      main.inert = tabs.inert = true; setTimeout(() => { if (!layer) main.inert = tabs.inert = false; }, 600); // a late tap on Done must not press what is behind it
-    }, () => {});
+  function result(r) { const good = ['present', 'already'].includes(r.result), d = el('div'); const mine = good && fetchClasses(true); if (r.result === 'present') mine.then(() => { just = r.room; }, () => {}); sheet.replaceChildren(d); rise(() => open(good ? 'classes' : 'scan')); Result(d, r, el('button.btn.wide', { onclick: () => leave(MS) }, good ? 'Done' : 'Scan again'), mine); if (r.result !== 'present') return; const top = layer;
+    Result.onward(d.querySelector('.btn.wide'), sheet, mine, () => { if (layer !== top) return; leave(MS); main.inert = tabs.inert = true; setTimeout(() => { if (!layer) main.inert = tabs.inert = false; }, 600); }); // a late tap on Done must not press what is behind it
   }
-  function result(r) { const good = ['present', 'already'].includes(r.result), d = el('div'); const mine = good && fetchClasses(); if (r.result === 'present') mine.then(() => { just = r.room; }, () => {}); sheet.replaceChildren(d); rise(() => open(good ? 'classes' : 'scan')); Result(d, r, el('button.btn.wide', { onclick: () => leave(MS) }, good ? 'Done' : 'Scan again'), mine); if (r.result === 'present') onward(mine); }
 
   const load = async (title, get, draw) => { const mine = turn, ready = waiting = NT.loading(main, 4); try { const d = await get(); if (mine !== turn) return; ready(); main.replaceChildren(self(), el('h1', title), ...draw(d)); if (just) reward(d); } catch (x) { if (mine !== turn) return; ready(); if (x.status === 401) return location.replace('/'); main.replaceChildren(self(), el('h1', title), NT.nothing('x', 'This did not load', x.message, el('button.btn.soft', { onclick: () => load(title, get, draw) }, 'Try again'))); } };
   // What the college's minimum means in sessions, in a few words. The colour hints at it: enough, a little short, or under half.
@@ -242,7 +241,8 @@
     setTimeout(() => { for (const n of extra) n.remove(); card.classList.remove('win', 'won'); card.style.zIndex = ''; }, WAIT + all + 3200);
   }
   // The list is shown at once from the last look, and checked behind the scenes.
-  let asking; const fetchClasses = () => asking ||= api('/my/classes').then(l => { known = l; knownAt = Date.now(); return l; }).finally(() => { asking = null; });
+  // Right after a scan it is asked anew, because an answer still on its way can be from before the scan.
+  let asking; const fetchClasses = anew => { if (asking && !anew) return asking; const mine = asking = api('/my/classes').then(l => { if (asking === mine) { known = l; knownAt = Date.now(); } return l; }).finally(() => { if (asking === mine) asking = null; }); return mine; };
   function classes() {
     const draw = list => (list.length ? [Install.due() ? invite(classes, el('button.link', { onclick: () => { Install.later(); classes(); } }, 'Not now')) : '', ...total(list), ...sorted(list).map(c => el('button.panel.card.cls' + (perfect(c) ? '.pf' : ''), { 'data-c': c.id, onclick: () => one(c) }, el('span.two', el('b', c.name), el('b' + (perfect(c) ? '.star' : ''), perfect(c) && { svg: 'star' }, c.held ? Math.round(100 * c.present / c.held) + '%' : ''), el('span.mut', c.professor), el('span.mut', c.held ? `${c.present} of ${c.held}` : 'No sessions yet')), c.held ? el('span.meter', el('i.' + tone(c), { style: `width:${100 * c.present / c.held}%` })) : '', perfect(c) || brief(c) ? el('span.mut.say', tell(c)) : ''))] : [NT.nothing('people', 'No classes yet', `Your professor adds you with your roll number, ${me.roll}.`)]);
     if (!known || asking) return load('Attendance', fetchClasses, draw);
@@ -266,7 +266,7 @@
   // Open the camera at once from what this phone remembers, and check the sign-in alongside.
   const keep = u => { me = u; NT.saved('nt-me', JSON.stringify(u)); };
   try { me = JSON.parse(NT.saved('nt-me')); } catch {}
-  const start = location.hash === '#attendance' ? 'classes' : 'scan'; if (start !== 'scan') { history.replaceState(null, '', location.pathname); try { just = JSON.parse(sessionStorage.getItem('nt-just')); sessionStorage.removeItem('nt-just'); } catch {} }
+  const start = location.hash === '#attendance' ? 'classes' : 'scan'; if (start !== 'scan') { history.replaceState(null, '', location.pathname); try { just = JSON.parse(sessionStorage.getItem('nt-just')); } catch {} } try { sessionStorage.removeItem('nt-just'); } catch {}
   if (me?.role === 'student') open(start);
   api('/me').then(({ user }) => { if (user?.role !== 'student' || user.kind !== 'full') { stop(); NT.saved('nt-me', null); return location.replace('/'); } const first = !me; keep(user); if (first) open(start); }, x => { if (!me) main.replaceChildren(el('h1', "Can't connect"), el('p.mut', x.message), el('button.btn', { style: 'margin-top:1rem', onclick: () => location.reload() }, 'Try again')); });
   navigator.serviceWorker?.register('/sw.js').catch(() => {});
