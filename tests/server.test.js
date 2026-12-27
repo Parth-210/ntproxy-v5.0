@@ -266,6 +266,11 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     const log = (await ok(admin('/admin/resets'))).find(r => r.roll === p.roll); assert.deepEqual([log.status, log.by_professor, log.decided_by], ['approved', true, 'Prof One']);
     assert.equal((await signIn(browser(), mail(p.roll))).next, 'register');
   });
+  await t.test('www leads to the one address that works, and nothing else does', async () => {
+    const ask = (host, p) => new Promise((done, fail) => require('http').get({ host: '127.0.0.1', port: server.address().port, path: p, headers: { host } }, r => { r.resume(); done([r.statusCode, r.headers.location]); }).on('error', fail));
+    assert.deepEqual(await ask('www.localhost:3999', '/s?c=1'), [301, 'http://localhost:3999/s?c=1']);
+    for (const h of ['localhost:3999', 'other.example', '10.0.0.1:3000']) assert.deepEqual(await ask(h, '/health'), [200, undefined]);
+  });
   await t.test('a database failure is an error message, not a crash', async () => {
     await db.q('ALTER TABLE logins RENAME TO x'); const r = await Promise.all(people.slice(0, 20).map(p => p.b('/scan', scan(live)))); await db.q('ALTER TABLE x RENAME TO logins');
     assert.ok(r.every(x => x.status === 503)); await ok(prof('/me'));

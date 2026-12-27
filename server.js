@@ -17,6 +17,8 @@ function build() {
       'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" });
     next();
   });
+  // Sign-in works on one address only, so www leads there.
+  app.use((req, res, next) => (req.headers.host === 'www.' + new URL(origin).host ? res.redirect(301, origin + req.originalUrl) : next()));
   app.get('/health', (req, res) => db.one('SELECT 1 AS ok').then(() => res.json({ ok: true }), () => res.status(503).json({ ok: false })));
   const api = express.Router();
   api.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }, sameSite, express.json({ limit: '1mb' }));
