@@ -61,7 +61,7 @@
     const stuck = helped(e, () => el('p.sub', to ? 'Is your passkey no longer on this phone? Tap Lost or changed phone.' : 'Is your passkey no longer on this phone? Tap Use email instead.'));
   }
   async function lost(to) {
-    const c = await NT.ask('Ask for a reset?', 'We first send a code to your college email, to check that it is you. Then an admin approves the reset. Your professor can also do it for you in class.', [{ text: 'Cancel', kind: 'soft' }, { text: 'Send code', run: () => send(to, true) }]);
+    const c = await NT.ask('Ask for a reset?', 'We first send a code to your college email, to check that it is you. Then the NTProxy team approves the reset. Your professor can also do it for you in class.', [{ text: 'Cancel', kind: 'soft' }, { text: 'Send code', run: () => send(to, true) }]);
     if (c) code(c);
   }
   async function request() {

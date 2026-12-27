@@ -21,7 +21,7 @@ r.post('/code', h(async (req, res) => {
   const who = await find(email), busy = 'Too many codes were requested here. Wait a few minutes.';
   if (!who && unlisted.blocked(req.ip)) fail(429, busy);
   if (!who) unlisted.hit(req.ip);
-  if (!who) fail(404, "This email isn't on the college list. Check the spelling, or ask your admin.", 'unknown');
+  if (!who) fail(404, "This email isn't on the college list. Check the spelling, or ask the NTProxy team.", 'unknown');
   if (wantsProjector(req) && who.role !== 'professor') fail(403, 'Only professors can sign in on this screen.');
   if (who.role === 'student') {
     phoneOnly(req);

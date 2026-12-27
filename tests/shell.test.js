@@ -5,3 +5,10 @@ test('sw.js has a new number whenever a saved file changed', () => {
   for (const f of list) { const p = path.join(dir, path.extname(f) ? f : f + '.html'), b = fs.readFileSync(p); h.update(f).update(/\.(woff2|webp|png)$/.test(p) ? b : b.toString('utf8').replace(/\r\n/g, '\n')); }
   const now = h.digest('hex').slice(0, 12); assert.equal(/shell: (\w+)/.exec(sw)[1], now, `a saved file changed: raise NAME in sw.js, then run this again and write shell: ${now}`);
 });
+// Parth's rule: students and professors read "the NTProxy team", never "admin". The code may still use the word.
+test('students and professors never read the word admin', () => {
+  const dir = path.join(__dirname, '../public'), files = [...fs.readdirSync(dir), ...fs.readdirSync(path.join(dir, 'js')).map(f => 'js/' + f)].filter(f => /\.(html|js|json)$/.test(f) && !/(^|\/)admin\./.test(f));
+  assert.ok(files.length > 15);
+  for (const f of files) assert.doesNotMatch(fs.readFileSync(path.join(dir, f), 'utf8'), /(?<![/'"\w.])admins?\b(?!['":(])|['"`]Admin/, f);
+  for (const f of ['routes/auth.js', 'routes/classes.js', 'routes/scan.js', 'lib/code-email.js', 'lib/csv.js']) for (const [, a, b] of fs.readFileSync(path.join(__dirname, '..', f), 'utf8').matchAll(/fail\(\d+, (?:"([^"]+)"|'([^']+)')/g)) assert.doesNotMatch(a || b, /admin/i, f);
+});
