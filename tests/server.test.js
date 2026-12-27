@@ -256,6 +256,7 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     for (const p of ['/admin/overview', '/admin/classrooms', '/admin/lectures', '/admin/changes', '/admin/people/students', '/admin/people/admins']) await ok(admin(p));
   });
   await t.test('the professor home page agrees with the class pages', async () => {
+    await db.q(`UPDATE students SET program = 'B.Tech', branch = CASE WHEN roll = $1 THEN 'ECE' ELSE 'CSE' END WHERE roll IN (SELECT roll FROM roster WHERE classroom_id = $2)`, [rolls[20], room.id]); assert.match((await ok(prof('/classrooms/' + room.id))).batch, /^B\.Tech CSE \+ ECE/);
     const o = await ok(prof('/overview')), sum = (l, k) => l.reduce((n, s) => n + s[k], 0); assert.ok(o.classes.length > 1); const everyone = new Set(), short = new Set();
     for (const c of o.classes) {
       const p = await ok(prof('/classrooms/' + c.id)), low = p.students.filter(s => 100 * s.present < o.min * s.held); p.students.forEach(s => everyone.add(s.roll)); low.forEach(s => short.add(s.roll));

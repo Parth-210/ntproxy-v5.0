@@ -6,6 +6,7 @@ const { readClassList, write, ROLL, clean } = require('../lib/csv');
 const { ahead } = require('../lib/qr');
 const { addMinutes, addWhenLeft, minAttendance: min } = require('../lib/config');
 const { reset } = require('../lib/passkeys');
+const { blend } = require('../lib/batch');
 const S = require('../lib/sessions'), { counted } = S;
 const { dayTime, date } = require('../lib/time');
 const r = require('express').Router();
@@ -35,8 +36,8 @@ const fill = (run, room, students) => run('INSERT INTO roster (classroom_id, rol
 r.get('/classrooms', screen, h(req => q(`SELECT c.id, c.name, (SELECT count(*)::int FROM roster WHERE classroom_id = c.id) AS students,
   (SELECT id FROM sessions WHERE classroom_id = c.id AND ended_at IS NULL) AS live, (SELECT max(started_at) FROM sessions WHERE classroom_id = c.id) AS last
   FROM classrooms c WHERE c.professor_id = $1 AND c.archived_at IS NULL ORDER BY c.name`, [req.user.role === 'admin' ? 0 : req.user.id])));
-// The batch every student of a classroom shares, or null when they are mixed. Used with roster r and students t.
-const SHARED = `CASE WHEN count(DISTINCT (${BATCH.replace(' AS batch', '')})) = 1 THEN max(${BATCH.replace(' AS batch', '')}) END AS batch`;
+// The groups of students in each classroom, for its one-line description.
+const groups = (where, v) => q(`SELECT DISTINCT r.classroom_id AS classroom, t.program, t.branch, t.specialization, t.admission_year AS year FROM roster r JOIN classrooms c ON c.id = r.classroom_id JOIN students t ON t.roll = r.roll WHERE ${where}`, v);
 // Who came how often, for everyone now on the list. The condition picks the classrooms c.
 // Two plain queries put together here: as one, the database could take seconds once there were many sessions.
 async function records(where, v) {
@@ -50,16 +51,16 @@ async function records(where, v) {
 // The home page: every classroom in numbers, the latest sessions, and who comes least.
 r.get('/overview', need('professor'), h(async req => {
   const mine = 'c.professor_id = $1 AND c.archived_at IS NULL', me = [req.user.id];
-  const [rooms, people, sessions] = await Promise.all([
-    q(`SELECT c.id, c.name, (SELECT count(*)::int FROM sessions s WHERE s.classroom_id = c.id AND ${counted}) AS sessions, ${SHARED} FROM classrooms c LEFT JOIN roster r ON r.classroom_id = c.id LEFT JOIN students t ON t.roll = r.roll WHERE ${mine} GROUP BY c.id ORDER BY c.name`, me),
-    records(mine, me),
+  const [rooms, people, mix, sessions] = await Promise.all([
+    q(`SELECT c.id, c.name, (SELECT count(*)::int FROM sessions s WHERE s.classroom_id = c.id AND ${counted}) AS sessions FROM classrooms c WHERE ${mine} ORDER BY c.name`, me),
+    records(mine, me), groups(mine, me),
     q(`SELECT l.id, l.name, l.started_at, l.ended_at, l.classroom, l.class, l.nth, n.total, n.present FROM (SELECT s.id, s.name, s.started_at, s.ended_at, c.id AS classroom, c.name AS class, row_number() OVER (PARTITION BY c.id ORDER BY s.started_at, s.id)::int AS nth
       FROM sessions s JOIN classrooms c ON c.id = s.classroom_id WHERE ${mine} ORDER BY s.ended_at IS NULL DESC, s.started_at DESC LIMIT 4) l,
       LATERAL (SELECT count(*)::int AS total, count(*) FILTER (WHERE a.present)::int AS present FROM attendance a WHERE a.session_id = l.id) n ORDER BY l.ended_at IS NULL DESC, l.started_at DESC`, me)
   ]);
   const low = people.filter(p => 100 * p.present < min * p.held), add = (l, k) => l.reduce((n, p) => n + p[k], 0);
   return { min, students: new Set(people.map(p => p.roll)).size, low: new Set(low.map(p => p.roll)).size, sessions,
-    classes: rooms.map(c => { const l = people.filter(p => p.classroom === c.id); return { ...c, students: l.length, held: add(l, 'held'), present: add(l, 'present'), low: low.filter(p => p.classroom === c.id).length }; }),
+    classes: rooms.map(c => { const l = people.filter(p => p.classroom === c.id); return { ...c, batch: blend(mix.filter(g => g.classroom === c.id)), students: l.length, held: add(l, 'held'), present: add(l, 'present'), low: low.filter(p => p.classroom === c.id).length }; }),
     lowest: low.sort((a, b) => a.present / a.held - b.present / b.held || b.held - a.held).slice(0, 4) };
 }));
 r.post('/classrooms', need('professor'), h(async req => {
@@ -72,16 +73,16 @@ r.post('/classrooms', need('professor'), h(async req => {
 }));
 r.get('/classrooms/:id', prof, h(async req => {
   const c = await S.classroom(req.user, id(req.params.id));
-  const [students, keys, [{ batch }], sessions] = await Promise.all([
+  const [students, keys, mix, sessions] = await Promise.all([
     records('c.id = $1', [c.id]),
     q('SELECT r.roll, k.created_at, k.last_used_at FROM roster r JOIN students s ON s.roll = r.roll JOIN passkeys k ON k.student_id = s.id WHERE r.classroom_id = $1', [c.id]),
-    q(`SELECT ${SHARED} FROM roster r LEFT JOIN students t ON t.roll = r.roll WHERE r.classroom_id = $1`, [c.id]),
+    groups('c.id = $1', [c.id]),
     q(`SELECT s.id, s.name, s.started_at, s.ended_at, ${S.state}, count(a.roll)::int AS total, count(a.roll) FILTER (WHERE a.present)::int AS present,
         count(a.roll) FILTER (WHERE a.present AND a.source <> 'scan')::int AS by_hand
       FROM sessions s LEFT JOIN attendance a ON a.session_id = s.id WHERE s.classroom_id = $1 GROUP BY s.id ORDER BY s.started_at DESC`, [c.id])
   ]);
   const key = new Map(keys.map(k => [k.roll, k]));
-  return { id: c.id, name: c.name, professor: c.professor, archived: !!c.archived_at, batch, min, sessions,
+  return { id: c.id, name: c.name, professor: c.professor, archived: !!c.archived_at, batch: blend(mix), min, sessions,
     students: students.map(({ classroom, ...s }) => ({ ...s, joined: key.has(s.roll), passkey_at: key.get(s.roll)?.created_at, passkey_used: key.get(s.roll)?.last_used_at })) };
 }));
 // One student's record in this classroom.

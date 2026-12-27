@@ -6,7 +6,9 @@
   const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`, below = (a, b) => 100 * a < min * b;
   // Orange below the minimum. 74.6% is still below 75%, so it never rounds up to it.
   const share = (a, b) => (below(a, b) && Math.round(100 * a / b) >= min ? min - 1 + '%' : pct(a, b));
-  const meter = (a, b) => (b ? el('span.pct' + (below(a, b) ? '.low' : ''), el('span.meter', el('i', { style: `width:${100 * a / b}%` })), el('span', share(a, b))) : el('span.mut', 'No sessions yet'));
+  // One student's attendance, to one decimal place.
+  const exact = (a, b) => { if (!b) return ''; if (!a || a >= b) return a ? '100%' : '0%'; const n = Math.min(99.9, Math.round(1000 * a / b) / 10); return (below(a, b) && n >= min ? min - .1 : n).toFixed(1) + '%'; };
+  const meter = (a, b, say = share) => (b ? el('span.pct' + (below(a, b) ? '.low' : ''), el('span.meter', el('i', { style: `width:${100 * a / b}%` })), el('span', say(a, b))) : el('span.mut', 'No sessions yet'));
   const nameOf = s => s.name || 'Session ' + s.nth, dot = title => el('i.dot.on', { title });
   const group = (label, list, cur, pick) => el('div.seg', { role: 'group', 'aria-label': label }, list.map(([v, t]) => el('button', { type: 'button', 'data-v': v, 'aria-pressed': String(v === cur), onclick: () => pick(v) }, t)));
   // The one download professors come for says what is in it.
@@ -29,9 +31,12 @@
   }
   const nameSession = (s, text, after) => named('Rename session', text, s.name, async v => { await api('/sessions/' + s.id, { method: 'PATCH', body: { name: v } }); s.name = v || null; after(); }, 'Session ' + s.nth);
 
+  const nameClass = (c, text) => named('Rename ' + c.name, text, c.name, async v => { await api('/classrooms/' + c.id, { method: 'PATCH', body: { name: v } }); await route(); });
+
   function nav() {
     $('#side').classList.toggle('at-home', !here); if (here) $('#home').removeAttribute('aria-current'); else $('#home').setAttribute('aria-current', 'page');
-    $('#nav').replaceChildren(...rooms.map(c => el('a', { href: '#class=' + c.id, title: c.name, 'aria-current': String(here) === String(c.id) ? 'page' : null }, el('span', c.name), c.live && dot('Taking attendance'))));
+    if ($('#nav input:enabled')) return; // a new name is being typed there
+    $('#nav').replaceChildren(...rooms.map(c => nameClass(c, el('a', { href: '#class=' + c.id, title: c.name, 'aria-current': String(here) === String(c.id) ? 'page' : null }, el('span', c.name), c.live && dot('Taking attendance')))));
   }
   async function side() { rooms = await api('/classrooms'); nav(); }
   async function route() {
@@ -66,7 +71,7 @@
       el('div.nums', num(pct(sum('present'), sum('held')) || '–', 'Overall attendance'), num(o.students, `Student${o.students === 1 ? '' : 's'} in ${o.classes.length + (o.classes.length === 1 ? ' class' : ' classes')}`), num(sum('sessions'), sum('sessions') === 1 ? 'Session held' : 'Sessions held'), num(o.low, `Below ${min}%`)),
       el('h2.sec', 'Attendance by class'), ...t.body,
       o.sessions.length ? el('div.duo', el('section', el('h2.sec', 'Latest sessions'), o.sessions.map(s => row('#lecture=' + s.id, s.class, s.ended_at ? `${nameOf(s)}, ${day(s.started_at)}, ${time(s.started_at)}` : [dot(), ' Running now'], el('em', `${s.present} of ${s.total}`)))),
-        el('section', el('h2.sec', 'Lowest attendance'), o.lowest.length ? o.lowest.map(p => row('#class=' + p.classroom, p.name, `${p.roll}, ${o.classes.find(c => c.id === p.classroom).name}`, el('em.low', share(p.present, p.held)), () => { want = { view: 'students', show: 'low' }; })) : el('p.mut', `Nobody is below ${min}%.`))) : '');
+        el('section', el('h2.sec', 'Lowest attendance'), o.lowest.length ? o.lowest.map(p => row('#class=' + p.classroom, p.name, `${p.roll}, ${o.classes.find(c => c.id === p.classroom).name}`, el('em.low', exact(p.present, p.held)), () => { want = { view: 'students', show: 'low' }; })) : el('p.mut', `Nobody is below ${min}%.`))) : '');
     const was = JSON.stringify(o); watch = setInterval(async () => { if (document.hidden) return; try { const n = JSON.stringify(await api('/overview')); if (location.hash === hash && n !== was) route(); } catch {} }, o.sessions.some(s => !s.ended_at) ? 5000 : 20000);
   }
 
@@ -78,7 +83,7 @@
     const live = c.sessions.find(s => !s.ended_at), counted = c.sessions.filter(s => s.counted), sum = k => c.students.reduce((n, s) => n + s[k], 0); let table;
     c.sessions.forEach((s, i) => { s.nth = c.sessions.length - i; }); document.title = c.name + ' · NTProxy';
     const bar = el('div.bar'), body = el('div'), foot = el('div.under');
-    main.replaceChildren(el('div.title', el('div', el('h1', named('Rename class', el('span', c.name), c.name, async v => { await api('/classrooms/' + c.id, { method: 'PATCH', body: { name: v } }); want = { view, show }; await route(); })),
+    main.replaceChildren(el('div.title', el('div', el('h1', nameClass(c, el('span', c.name))),
       el('p.mut', [c.batch, many(c.students.length, 'student'), sum('held') && pct(sum('present'), sum('held')) + ' attendance'].filter(Boolean).join(', '))),
     el('div.tools', live ? el('a.btn.sky', { href: '#lecture=' + live.id }, dot(), 'See who is here') : c.students.length > 0 && el('button.btn.sky', { onclick: () => begin(c) }, { svg: 'screen' }, 'Start session'), counted.length > 0 && download(`/api/classrooms/${c.id}/csv`, 'Download attendance', `${counted.length > 1 ? 'All ' : ''}${many(counted.length, 'session')}, opens in Excel`))), bar, body, foot);
     const tabs = () => group('Show', [['sessions', `Sessions ${c.sessions.length}`], ['students', `Students ${c.students.length}`]], view, v => { view = v; show = 'all'; paint(); });
@@ -101,7 +106,7 @@
       const is = { all: () => true, low: s => below(s.present, s.held), none: s => !s.joined };
       const t = NT.table({ rows: c.students, place: 'Name or roll number', none: 'No students here.', find: s => s.roll + ' ' + s.name, open: s => student(c, s), cols: [
         { h: 'Roll number', v: s => s.roll, s: s => s.roll }, { h: 'Name', v: s => s.name, s: s => s.name }, { h: 'Present', v: s => (s.held ? `${s.present} of ${s.held}` : ''), s: s => s.present, c: 'mid' },
-        { h: 'Attendance', v: s => meter(s.present, s.held), s: s => (s.held ? s.present / s.held : null) },
+        { h: 'Attendance', v: s => meter(s.present, s.held, exact), s: s => (s.held ? s.present / s.held : null) },
         { h: 'Passkey', s: s => (s.joined ? +new Date(s.passkey_at) : null), v: s => (s.joined ? el('span.key', { svg: 'key' }, 'Set up ' + date(s.passkey_at)) : el('span.mut', 'Not set up')) },
         { h: '', r: 1, v: s => (s.joined ? el('button.rev', { type: 'button', 'aria-label': `Revoke ${s.name}'s passkey`, onclick: () => revoke(c, s, () => { filters(); t.redraw(); }) }, 'Revoke') : '') }] });
       const slot = el('span.slot'), filters = () => { const n = k => c.students.filter(is[k]).length; slot.replaceChildren(group('Which students', [['all', 'All'], ['low', `Below ${min}%: ${n('low')}`], ['none', `No passkey: ${n('none')}`]], show, v => { show = v; filters(); })); t.filter(is[show]); };
@@ -122,7 +127,7 @@
   async function student(c, row) {
     let s; try { s = await api(`/classrooms/${c.id}/students/${row.roll}`); } catch (x) { return toast(x.message); }
     const n = s.sessions.filter(x => x.present).length, BY = { scan: 'Scanned', professor: 'Marked by you', admin: 'Changed by an admin' };
-    const what = await ask(s.name, el('div', el('p.mut', [s.roll, s.email].filter(Boolean).join(', ')), el('div.stats', el('div', el('b.num', share(n, s.sessions.length) || '–'), el('span.mut', `Present in ${n} of ${s.sessions.length}`))),
+    const what = await ask(s.name, el('div', el('p.mut', [s.roll, s.email].filter(Boolean).join(', ')), el('div.stats', el('div', el('b.num', exact(n, s.sessions.length) || '–'), el('span.mut', `Present in ${n} of ${s.sessions.length}`))),
       el('div.lines', s.sessions.length ? s.sessions.map(x => el('div', el('span', x.name || when(x.started_at), el('small', x.source ? BY[x.source] : 'No scan')), chip(x.present))) : el('p.mut', 'No sessions yet.'))),
     [{ text: 'Remove from class', kind: 'warn', value: 'remove' }, { text: 'Done' }]);
     if (what === 'remove') remove(c, s);
@@ -205,10 +210,10 @@
   /* Projector password: always in view here, and never on a screen the class is looking at */
   let pc = {};
   // After "Yes, start here" this screen is on the projector, so the password stays covered
-  // for 4 hours, the longest a session runs. Hide covers it until Show is pressed.
-  const covered = () => { const c = NT.saved('nt-cover'); return c === 'hide' ? 'Hidden on this device.' : Number(c) > Date.now() ? 'Covered because you started a session on this screen.' : ''; };
+  // for 4 hours, the longest a session runs, or until Show is pressed.
+  const covered = () => { const c = NT.saved('nt-cover'); return Number(c) > Date.now() ? 'Covered because you started a session on this screen.' : ''; };
   const cover = v => { NT.saved('nt-cover', v); paintPc(); };
-  const toScreen = id => { if (NT.saved('nt-cover') !== 'hide') cover(String(Date.now() + 4 * 3600e3)); location.assign('/projector#' + id); };
+  const toScreen = id => { cover(String(Date.now() + 4 * 3600e3)); location.assign('/projector#' + id); };
   // Set as text, exactly as it was typed.
   const secret = n => { const hid = covered(); n.textContent = hid ? '••••••••' : pc.password; if (hid) n.setAttribute('aria-label', 'Hidden'); return n; };
   function paintPc() {
@@ -218,7 +223,7 @@
     if (!pc.set) return say('You type it on the classroom PC to take attendance. It stays visible here.', 'Set password');
     if (!pc.password) return say("It can't be shown here yet. Enter it once more, or choose a new one.", 'Enter password');
     box.replaceChildren(top(link('Change', password)), secret(el('b.secret')),
-      el('div.of', el('p', why || (n ? [dot(), ` Signed in on ${many(n, 'PC')}. `, link('Sign out there', signOutPcs)] : 'Remember it!')), link(why ? 'Show' : 'Hide', () => cover(why ? null : 'hide'))));
+      el('div.of', el('p', why || (n ? [dot(), ` Signed in on ${many(n, 'PC')}. `, link('Sign out there', signOutPcs)] : 'Remember it!')), why && link('Show', () => cover(null))));
   }
   const code = async () => { pc = await api('/projector-password'); paintPc(); };
   const signOutPcs = async () => { try { await api('/projector-signout', { method: 'POST' }); toast('Signed out of every classroom PC'); await code(); } catch (x) { toast(x.message); } };
