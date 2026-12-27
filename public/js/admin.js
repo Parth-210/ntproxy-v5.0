@@ -5,7 +5,7 @@
   const ICON = { overview: 'home', classrooms: 'people', lectures: 'clock', students: 'cap', professors: 'me', admins: 'shield', resets: 'key', changes: 'edit' };
   // cols: [heading, row => cell, right-aligned?, row => sort value]
   const table = (rows, cols, find, open, empty, place) => { const t = NT.table({ rows, cols: cols.map(([h, v, r, s]) => ({ h, v, r, s })), find, open, empty, place }); return { q: rows.length ? t.search : '', body: t.body }; };
-  const pct = (a, b) => (b ? Math.round(100 * a / b) + '%' : '');
+  const { pct } = NT;
   const meter = (a, b) => (b ? el('span.pct', el('span.meter', el('i', { style: `width:${100 * a / b}%` })), el('span', pct(a, b))) : el('span.mut', 'None yet'));
   const back = (to, text) => el('a.link.back', { href: to }, { svg: 'left' }, text);
   const page = (title, sub, tools, ...body) => { document.title = title + ' · NTProxy admin'; main.replaceChildren(...(page.back ? [page.back] : []), el('div.title', el('div', el('h1', title), el('p.mut', sub || '')), el('div.tools', tools || [])), ...body.flat()); page.back = null; };

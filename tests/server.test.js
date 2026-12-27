@@ -174,8 +174,8 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     const good = await hold(three), bad = await hold(three.slice(0, 1)), set = (b, counts, reason) => b(`/sessions/${bad}/counts`, { counts, reason });
     // How many sessions each page believes were held.
     const seen = async () => {
-      const [mine, days, page, home, all, csv, one, rooms] = await Promise.all([people[61].b('/my/classes'), people[61].b('/my/classes/' + c.id), prof('/classrooms/' + c.id), prof('/sessions'), admin('/admin/lectures'), prof(`/classrooms/${c.id}/csv`), prof(`/classrooms/${c.id}/students/${three[1]}`), admin('/admin/classrooms')].map(ok)), me = mine.find(x => x.id === c.id);
-      const n = new Set([me.held, days.length, page.students.find(s => s.roll === three[1]).held, page.sessions.filter(s => s.counted).length, home.filter(s => s.classroom === c.id && s.counted).length, all.filter(s => s.class === 'Maths' && s.counted).length, csv.split('\r\n')[0].split(',').length - 5, one.sessions.length, rooms.find(r => r.id === c.id).lectures]);
+      const [mine, days, page, home, all, csv, one, rooms] = await Promise.all([people[61].b('/my/classes'), people[61].b('/my/classes/' + c.id), prof('/classrooms/' + c.id), prof('/overview'), admin('/admin/lectures'), prof(`/classrooms/${c.id}/csv`), prof(`/classrooms/${c.id}/students/${three[1]}`), admin('/admin/classrooms')].map(ok)), me = mine.find(x => x.id === c.id);
+      const n = new Set([me.held, days.length, page.students.find(s => s.roll === three[1]).held, page.sessions.filter(s => s.counted).length, home.classes.find(x => x.id === c.id).sessions, all.filter(s => s.class === 'Maths' && s.counted).length, csv.split('\r\n')[0].split(',').length - 5, one.sessions.length, rooms.find(r => r.id === c.id).lectures]);
       assert.equal(n.size, 1, 'pages disagree: ' + [...n]); return [me.held, me.present, me.spare, page.sessions.find(s => s.id === bad).archived];
     };
     assert.deepEqual(await seen(), [2, 1, -2, false]);
@@ -254,6 +254,19 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     const [q] = await ok(admin('/admin/resets')); assert.equal((await prof('/admin/resets')).status, 403); await ok(admin('/admin/resets/' + q.id, { approve: true }));
     assert.equal((await ok(people[1].b('/me'))).user, null); const o = await ok(browser()('/passkey/options', {})); assert.equal((await browser()('/passkey/login', { id: o.id, response: people[1].ph.get(o.options) })).data.code, 'no-passkey');
     for (const p of ['/admin/overview', '/admin/classrooms', '/admin/lectures', '/admin/changes', '/admin/people/students', '/admin/people/admins']) await ok(admin(p));
+  });
+  await t.test('the professor home page agrees with the class pages', async () => {
+    const o = await ok(prof('/overview')), sum = (l, k) => l.reduce((n, s) => n + s[k], 0); assert.ok(o.classes.length > 1); const everyone = new Set(), short = new Set();
+    for (const c of o.classes) {
+      const p = await ok(prof('/classrooms/' + c.id)), low = p.students.filter(s => 100 * s.present < o.min * s.held); p.students.forEach(s => everyone.add(s.roll)); low.forEach(s => short.add(s.roll));
+      assert.deepEqual([c.students, c.held, c.present, c.low, c.sessions, c.batch], [p.students.length, sum(p.students, 'held'), sum(p.students, 'present'), low.length, p.sessions.filter(s => s.counted).length, p.batch]);
+      for (const s of p.students) assert.equal(s.joined, !!s.passkey_at);
+      for (const s of p.sessions) assert.equal((await ok(prof('/sessions/' + s.id))).nth, p.sessions.length - p.sessions.indexOf(s), 'a session has the same number everywhere');
+      for (const s of o.sessions.filter(s => s.classroom === c.id)) { const x = p.sessions.find(x => x.id === s.id); assert.deepEqual([s.nth, s.total, s.present], [p.sessions.length - p.sessions.indexOf(x), x.total, x.present]); }
+    }
+    assert.deepEqual([o.students, o.low], [everyone.size, short.size]); assert.ok(o.sessions.length <= 4 && o.lowest.length <= 4); assert.ok(o.lowest.every(s => 100 * s.present < o.min * s.held));
+    assert.ok((await ok(other('/overview'))).classes.every(c => !o.classes.some(x => x.id === c.id)), 'only their own classes');
+    for (const b of [admin, people[20].b]) assert.equal((await b('/overview')).status, 403);
   });
   await t.test('a professor can reset passkeys only for their own students, and admins see it', async () => {
     const p = people[20], at = `/classrooms/${room.id}/students/${p.roll}/reset-passkey`;

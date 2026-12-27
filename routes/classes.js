@@ -4,7 +4,7 @@ const { randomUUID } = require('crypto');
 const { need, projectorKey, lock, unlock } = require('../lib/auth');
 const { readClassList, write, ROLL, clean } = require('../lib/csv');
 const { ahead } = require('../lib/qr');
-const { addMinutes, addWhenLeft } = require('../lib/config');
+const { addMinutes, addWhenLeft, minAttendance: min } = require('../lib/config');
 const { reset } = require('../lib/passkeys');
 const S = require('../lib/sessions'), { counted } = S;
 const { dayTime, date } = require('../lib/time');
@@ -35,9 +35,33 @@ const fill = (run, room, students) => run('INSERT INTO roster (classroom_id, rol
 r.get('/classrooms', screen, h(req => q(`SELECT c.id, c.name, (SELECT count(*)::int FROM roster WHERE classroom_id = c.id) AS students,
   (SELECT id FROM sessions WHERE classroom_id = c.id AND ended_at IS NULL) AS live, (SELECT max(started_at) FROM sessions WHERE classroom_id = c.id) AS last
   FROM classrooms c WHERE c.professor_id = $1 AND c.archived_at IS NULL ORDER BY c.name`, [req.user.role === 'admin' ? 0 : req.user.id])));
-// Every session of every classroom, for the home page.
-r.get('/sessions', need('professor'), h(req => q(`SELECT s.id, s.name, s.started_at, s.ended_at, ${S.state}, c.id AS classroom, c.name AS class, count(a.roll)::int AS total, count(a.roll) FILTER (WHERE a.present)::int AS present
-  FROM sessions s JOIN classrooms c ON c.id = s.classroom_id LEFT JOIN attendance a ON a.session_id = s.id WHERE c.professor_id = $1 AND c.archived_at IS NULL GROUP BY s.id, c.id ORDER BY s.started_at DESC`, [req.user.id])));
+// The batch every student of a classroom shares, or null when they are mixed. Used with roster r and students t.
+const SHARED = `CASE WHEN count(DISTINCT (${BATCH.replace(' AS batch', '')})) = 1 THEN max(${BATCH.replace(' AS batch', '')}) END AS batch`;
+// Who came how often, for everyone now on the list. The condition picks the classrooms c.
+// Two plain queries put together here: as one, the database could take seconds once there were many sessions.
+async function records(where, v) {
+  const [list, came] = await Promise.all([
+    q(`SELECT r.classroom_id AS classroom, r.roll, r.name FROM roster r JOIN classrooms c ON c.id = r.classroom_id WHERE ${where} ORDER BY r.roll`, v),
+    q(`SELECT s.classroom_id AS classroom, a.roll, count(*)::int AS held, count(*) FILTER (WHERE a.present)::int AS present FROM attendance a JOIN sessions s ON s.id = a.session_id JOIN classrooms c ON c.id = s.classroom_id
+      WHERE ${where} AND ${counted} GROUP BY s.classroom_id, a.roll`, v)]);
+  const at = new Map(came.map(x => [x.classroom + ' ' + x.roll, x]));
+  return list.map(p => { const x = at.get(p.classroom + ' ' + p.roll); return { ...p, held: x?.held || 0, present: x?.present || 0 }; });
+}
+// The home page: every classroom in numbers, the latest sessions, and who comes least.
+r.get('/overview', need('professor'), h(async req => {
+  const mine = 'c.professor_id = $1 AND c.archived_at IS NULL', me = [req.user.id];
+  const [rooms, people, sessions] = await Promise.all([
+    q(`SELECT c.id, c.name, (SELECT count(*)::int FROM sessions s WHERE s.classroom_id = c.id AND ${counted}) AS sessions, ${SHARED} FROM classrooms c LEFT JOIN roster r ON r.classroom_id = c.id LEFT JOIN students t ON t.roll = r.roll WHERE ${mine} GROUP BY c.id ORDER BY c.name`, me),
+    records(mine, me),
+    q(`SELECT l.id, l.name, l.started_at, l.ended_at, l.classroom, l.class, l.nth, n.total, n.present FROM (SELECT s.id, s.name, s.started_at, s.ended_at, c.id AS classroom, c.name AS class, row_number() OVER (PARTITION BY c.id ORDER BY s.started_at, s.id)::int AS nth
+      FROM sessions s JOIN classrooms c ON c.id = s.classroom_id WHERE ${mine} ORDER BY s.ended_at IS NULL DESC, s.started_at DESC LIMIT 4) l,
+      LATERAL (SELECT count(*)::int AS total, count(*) FILTER (WHERE a.present)::int AS present FROM attendance a WHERE a.session_id = l.id) n ORDER BY l.ended_at IS NULL DESC, l.started_at DESC`, me)
+  ]);
+  const low = people.filter(p => 100 * p.present < min * p.held), add = (l, k) => l.reduce((n, p) => n + p[k], 0);
+  return { min, students: new Set(people.map(p => p.roll)).size, low: new Set(low.map(p => p.roll)).size, sessions,
+    classes: rooms.map(c => { const l = people.filter(p => p.classroom === c.id); return { ...c, students: l.length, held: add(l, 'held'), present: add(l, 'present'), low: low.filter(p => p.classroom === c.id).length }; }),
+    lowest: low.sort((a, b) => a.present / a.held - b.present / b.held || b.held - a.held).slice(0, 4) };
+}));
 r.post('/classrooms', need('professor'), h(async req => {
   const name = text(req.body.name, 80, 'The classroom name'), { students } = await match(rolls(req.body.students || []));
   return tx(async run => {
@@ -48,17 +72,17 @@ r.post('/classrooms', need('professor'), h(async req => {
 }));
 r.get('/classrooms/:id', prof, h(async req => {
   const c = await S.classroom(req.user, id(req.params.id));
-  const [students, sessions] = await Promise.all([
-    q(`SELECT r.roll, r.name, (x.id IS NOT NULL) AS joined, COALESCE(t.held, 0) AS held, COALESCE(t.present, 0) AS present FROM roster r
-      LEFT JOIN (SELECT s.roll, k.id FROM students s JOIN passkeys k ON k.student_id = s.id) x ON x.roll = r.roll
-      LEFT JOIN (SELECT a.roll, count(*)::int AS held, count(*) FILTER (WHERE a.present)::int AS present FROM attendance a JOIN sessions s ON s.id = a.session_id
-        WHERE s.classroom_id = $1 AND ${counted} GROUP BY a.roll) t ON t.roll = r.roll
-      WHERE r.classroom_id = $1 ORDER BY r.roll`, [c.id]),
+  const [students, keys, [{ batch }], sessions] = await Promise.all([
+    records('c.id = $1', [c.id]),
+    q('SELECT r.roll, k.created_at, k.last_used_at FROM roster r JOIN students s ON s.roll = r.roll JOIN passkeys k ON k.student_id = s.id WHERE r.classroom_id = $1', [c.id]),
+    q(`SELECT ${SHARED} FROM roster r LEFT JOIN students t ON t.roll = r.roll WHERE r.classroom_id = $1`, [c.id]),
     q(`SELECT s.id, s.name, s.started_at, s.ended_at, ${S.state}, count(a.roll)::int AS total, count(a.roll) FILTER (WHERE a.present)::int AS present,
         count(a.roll) FILTER (WHERE a.present AND a.source <> 'scan')::int AS by_hand
       FROM sessions s LEFT JOIN attendance a ON a.session_id = s.id WHERE s.classroom_id = $1 GROUP BY s.id ORDER BY s.started_at DESC`, [c.id])
   ]);
-  return { id: c.id, name: c.name, professor: c.professor, archived: !!c.archived_at, students, sessions };
+  const key = new Map(keys.map(k => [k.roll, k]));
+  return { id: c.id, name: c.name, professor: c.professor, archived: !!c.archived_at, batch, min, sessions,
+    students: students.map(({ classroom, ...s }) => ({ ...s, joined: key.has(s.roll), passkey_at: key.get(s.roll)?.created_at, passkey_used: key.get(s.roll)?.last_used_at })) };
 }));
 // One student's record in this classroom.
 r.get('/classrooms/:id/students/:roll', prof, h(async req => {
@@ -147,7 +171,7 @@ const BYWHOM = `LEFT JOIN professors p ON l.source = 'professor' AND p.id = l.ac
 const turns = s => q(`SELECT l.counts, l.source, l.reason, l.at, COALESCE(p.name, d.name) AS by FROM session_log l ${BYWHOM} WHERE l.session_id = $1 ORDER BY l.id DESC`, [s]);
 r.get('/sessions/:id', screen, h(async req => {
   const s = await S.open(req.user, uuid(req.params.id));
-  return { id: s.id, name: s.name, class: s.class_name, classroom: s.classroom_id, professor: s.professor, started_at: s.started_at, ended_at: s.ended_at, now: Date.now(),
+  return { id: s.id, name: s.name, nth: (await one('SELECT count(*)::int AS n FROM sessions WHERE classroom_id = $1 AND (started_at, id) <= (SELECT started_at, id FROM sessions WHERE id = $2)', [s.classroom_id, s.id])).n, class: s.class_name, classroom: s.classroom_id, professor: s.professor, started_at: s.started_at, ended_at: s.ended_at, now: Date.now(),
     counts: s.counts, decided: s.counts === null ? null : (await turns(s.id))[0], students: await q('SELECT roll, name FROM attendance WHERE session_id = $1 ORDER BY roll', [s.id]), marks: await marksOf(s.id) };
 }));
 // An admin's change to attendance always carries a reason.

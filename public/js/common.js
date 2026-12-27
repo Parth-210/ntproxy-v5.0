@@ -76,6 +76,7 @@ const NT = (() => {
   function loading(box, rows = 7) { const t = setTimeout(() => box.replaceChildren(el('div.skel', { 'aria-label': 'Loading' }, el('i.t'), Array.from({ length: rows }, () => el('i')))), 160); return () => clearTimeout(t); }
   const initials = n => String(n).replace(/^(prof|dr|mr|ms|mrs)\.?\s+/i, '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
   // A searchable, sortable table. cols: { h, v: row => cell, s: row => sort value, r: right-aligned, c: class }
+  // own: true on the first column when its cell brings its own buttons.
   // pick: { set, key, change } adds checkboxes; Shift selects a run.
   function table({ rows, cols, find, open, pick, none = 'Nothing matches your search.', empty, place = 'Search', sort }) {
     let by = sort?.[0] ?? -1, dir = sort?.[1] ?? 1, all = rows, keep = () => true, hits = [], last = -1;
@@ -90,13 +91,15 @@ const NT = (() => {
       hits = hit; last = -1;
       heads.forEach((h, i) => (cols[i].s ? h.setAttribute('aria-sort', i === by ? (dir > 0 ? 'ascending' : 'descending') : 'none') : 0));
       note.textContent = hit.length > 300 ? `Showing 300 of ${hit.length}. Search to narrow it down.` : hit.length ? '' : all.length ? none : '';
-      tb.replaceChildren(...hit.slice(0, 300).map(r => el('tr' + (open || pick ? '.go' : ''), pick ? { onclick: e => { const i = hits.indexOf(r), box = e.target.closest('input'); if (e.shiftKey) getSelection().removeAllRanges(); tick(i, box ? box.checked : !pick.set.has(pick.key(r)), e.shiftKey); } } : open ? { onclick: e => e.target.closest('button,a') || open(r) } : {}, pick && el('td.tick', el('input', { type: 'checkbox', 'aria-label': 'Select ' + pick.key(r) })), cols.map((c, i) => { const x = c.v(r), k = (c.r ? '.r' : '') + (c.c ? '.' + c.c : ''); return i ? el('td' + k, { 'data-h': !/^(Name|Status|Email)?$/.test(c.h) && c.h }, x ?? '') : el('th' + k, { scope: 'row' }, open && !pick ? el('button', { type: 'button', onclick: () => open(r) }, x) : x); }))));
+      tb.replaceChildren(...hit.slice(0, 300).map(r => el('tr' + (open || pick ? '.go' : ''), pick ? { onclick: e => { const i = hits.indexOf(r), box = e.target.closest('input'); if (e.shiftKey) getSelection().removeAllRanges(); tick(i, box ? box.checked : !pick.set.has(pick.key(r)), e.shiftKey); } } : open ? { onclick: e => e.target.closest('button,a,input') || open(r) } : {}, pick && el('td.tick', el('input', { type: 'checkbox', 'aria-label': 'Select ' + pick.key(r) })), cols.map((c, i) => { const x = c.v(r), k = (c.r ? '.r' : '') + (c.c ? '.' + c.c : ''); return i ? el('td' + k, { 'data-h': !/^(Name|Status|Email)?$/.test(c.h) && c.h }, x ?? '') : el('th' + k, { scope: 'row' }, open && !pick && !c.own ? el('button', { type: 'button', onclick: () => open(r) }, x) : x); }))));
       if (pick) mark();
     }
     q.oninput = fill; fill();
     return { search: box, set: r => { all = r; fill(); }, filter: f => { keep = f; fill(); }, shown: () => hits, redraw: fill, body: rows.length || !empty ? [el('div.scroll' + (pick ? '' : '.cards'), el('table', el('thead', el('tr', pick && el('th.tick', allBox), heads)), tb)), note] : [empty] };
   }
   const nothing = (svg, head, say, ...more) => el('div.empty', el('span.badge', { svg }), el('h2', head), el('p', say), ...more);
+  // 100% only when nobody is missing.
+  const pct = (a, b) => (b ? (a >= b ? 100 : Math.min(99, Math.round(100 * a / b))) + '%' : '');
   // Counts up or down to a number, so a change is noticed.
   function count(n, to) {
     if (n.goal === to) return; const from = n.goal ?? to; n.goal = to; cancelAnimationFrame(n.raf);
@@ -111,5 +114,5 @@ const NT = (() => {
   document.addEventListener('DOMContentLoaded', () => theme(root.dataset.theme));
   document.addEventListener('click', e => { if (e.target.closest('[data-theme-switch]')) flip(); });
   const flip = () => { const t = root.dataset.theme === 'dark' ? 'light' : 'dark'; saved('nt-theme', t); theme(t); };
-  return { api, el, icon, toast, ask, menu, flip, spin, loading, initials, table, nothing, count, when, saved, useScreen: v => { screen = v; }, $: s => document.querySelector(s) };
+  return { api, el, icon, toast, ask, menu, flip, spin, loading, initials, table, nothing, count, pct, when, saved, useScreen: v => { screen = v; }, $: s => document.querySelector(s) };
 })();

@@ -63,7 +63,7 @@ const Enroll = (() => {
       const n = el('b'), clear = el('button.link', { type: 'button', onclick: () => { picked.clear(); t.redraw(); some(); } }, 'Clear'), all = el('button.link', { type: 'button', onclick: () => { t.shown().forEach(s => picked.add(s.roll)); t.redraw(); some(); } });
       const some = () => { n.textContent = `${picked.size} selected`; clear.hidden = !picked.size; all.textContent = batch ? 'Select whole batch' : `Select all ${t.shown().length}`; from.disabled = rb.disabled = !batch; from.title = batch ? '' : 'Choose a batch first'; label(picked.size ? `Review ${many(picked.size, 'student')}` : 'Review', picked.size > 0); };
       const rb = el('button.btn.soft', { type: 'button', onclick: apply }, 'Select');
-      const t = NT.table({ rows: college, place: 'Search name or roll number', find: s => `${s.roll} ${s.name}`, cols, sort: [0, 1], none: 'No one here. Students already in this classroom are hidden.', pick: { set: picked, key: s => s.roll, change: () => some() } });
+      const t = NT.table({ rows: college, place: 'Search name or roll number', find: s => `${s.roll} ${s.name}`, cols, sort: [0, 1], none: 'No one here. Students already in this class are hidden.', pick: { set: picked, key: s => s.roll, change: () => some() } });
       t.filter(s => !batch || s.batch === batch); t.search.addEventListener('input', () => some());
       box.replaceChildren(seg, el('div.pickbar', t.search, sel, el('span.rangebox', from, rb)), el('div.selbar', n, clear, el('span.grow'), all), ...t.body, err); some();
     }
