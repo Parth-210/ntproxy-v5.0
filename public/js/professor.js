@@ -135,7 +135,7 @@
   // One student: every session, and what can be done for them.
   async function student(c, row) {
     let s; try { s = await api(`/classrooms/${c.id}/students/${row.roll}`); } catch (x) { return toast(x.message); }
-    const n = s.sessions.filter(x => x.present).length, BY = { scan: 'Scanned', professor: 'Marked by you', admin: 'Changed by the NTProxy team' };
+    const n = s.sessions.filter(x => x.present).length, BY = { scan: 'Scanned', professor: 'Marked by you', admin: 'Changed' };
     const what = await ask(s.name, el('div', el('p.mut', [s.roll, s.email].filter(Boolean).join(', ')), el('div.stats', el('div', el('b.num', exact(n, s.sessions.length) || '–'), el('span.mut', `Present in ${n} of ${s.sessions.length}`))),
       el('div.lines', s.sessions.length ? s.sessions.map(x => el('div', el('span', x.name || when(x.started_at), el('small', x.source ? BY[x.source] : 'No scan')), chip(x.present))) : el('p.mut', 'No sessions yet.'))),
     [{ text: 'Remove from class', kind: 'warn', value: 'remove' }, { text: 'Done' }]);
@@ -146,7 +146,7 @@
   async function lecture(id, hash) {
     const s = await api('/sessions/' + id); if (location.hash !== hash) return; const live = !s.ended_at;
     here = s.classroom; const title = live ? s.name || 'Running now' : nameOf(s); document.title = `${title} · ${s.class}`;
-    const got = new Map(s.marks.map(([r, p, by]) => [r, { p, by }])), BY = { s: 'Scan', p: 'You', a: 'NTProxy team' }, is = x => !!got.get(x.roll)?.p; let only = 'all', saves = 0, waiting = 0, was = '';
+    const got = new Map(s.marks.map(([r, p, by]) => [r, { p, by }])), BY = { s: 'Scan', p: 'You', a: 'Changed' }, is = x => !!got.get(x.roll)?.p; let only = 'all', saves = 0, waiting = 0, was = '';
     const note = el('div'), bar = el('div.bar'), slot = el('span.slot');
     const take = marks => { got.clear(); marks.forEach(([r, p, by]) => got.set(r, { p, by })); };
     // Shown at once, then saved. If it can't be saved, it goes back to what it was.
@@ -165,7 +165,7 @@
       if (focus) main.querySelector(`[data-k="${CSS.escape(focus)}"]`)?.focus();
       // It counts if anyone was present, unless someone decided otherwise.
       const counts = s.counts ?? n > 0, d = s.decided, say = (head, text, btn) => el('div.livebar.ask', el('i', { svg: 'box' }), el('div', el('b', head), el('p', text)), el('span.grow'), el('button.btn', { onclick: e => turn(true, e.currentTarget) }, btn)); away.hidden = live || !counts;
-      note.replaceChildren(live || counts ? '' : d ? say('This session is archived', `It does not count for anyone. Archived by ${d.by}${d.source === 'admin' ? ' from the NTProxy team' : ''}, ${when(d.at)}.${d.reason ? ' Reason: ' + d.reason : ''}`, 'Restore') : say('Nobody was present', 'So this session does not count for anyone.', 'Count it anyway'));
+      note.replaceChildren(live || counts ? '' : d ? say('This session is archived', `It does not count for anyone. Archived by ${d.by}, ${when(d.at)}.${d.reason ? ' Reason: ' + d.reason : ''}`, 'Restore') : say('Nobody was present', 'So this session does not count for anyone.', 'Count it anyway'));
     }
     const turn = async (on, b) => { const free = b ? spin(b) : () => {}; try { await api(`/sessions/${id}/counts`, { body: { counts: on } }); toast(on ? 'This session counts for everyone' : 'Session archived', on ? null : { text: 'Undo', run: () => turn(true) }); await route(); } catch (x) { toast(x.message); free(); } };
     const away = el('button', { onclick: async () => { if (await ask('Archive this session?', 'It stops counting for every student. Nothing is deleted, and you can restore it here at any time.', [{ text: 'Cancel', kind: 'soft' }, { text: 'Archive', value: true }])) turn(false); } }, { svg: 'box' }, 'Archive this session');
@@ -182,7 +182,7 @@
   }
   async function history(id) {
     const h = await api(`/sessions/${id}/history`).catch(x => { toast(x.message); });
-    if (h) ask('Every change to this session', el('div.scroll', { style: 'max-height:55vh;overflow:auto;margin-top:1rem' }, h.length ? h.map(x => el('p', { style: 'padding:.5rem 0;border-bottom:1px solid var(--line)' }, x.roll ? [el('b', `${x.name} (${x.roll})`), ': ', x.undo ? 'last mark undone' : x.present ? 'present' : 'absent'] : el('b', x.counts ? 'Session restored' : 'Session archived'), el('br'), el('span.mut', `${when(x.at)}, ${x.source === 'scan' ? 'scanned by the student' : x.source === 'admin' ? `changed by ${x.by} from the NTProxy team. Reason: ${x.reason}` : `by ${x.by}${x.on_projector ? ' on the projector' : ''}`}`))) : 'Nothing was marked.'), [{ text: 'Close' }]);
+    if (h) ask('Every change to this session', el('div.scroll', { style: 'max-height:55vh;overflow:auto;margin-top:1rem' }, h.length ? h.map(x => el('p', { style: 'padding:.5rem 0;border-bottom:1px solid var(--line)' }, x.roll ? [el('b', `${x.name} (${x.roll})`), ': ', x.undo ? 'last mark undone' : x.present ? 'present' : 'absent'] : el('b', x.counts ? 'Session restored' : 'Session archived'), el('br'), el('span.mut', `${when(x.at)}, ${x.source === 'scan' ? 'scanned by the student' : x.source === 'admin' ? `changed by ${x.by}. Reason: ${x.reason}` : `by ${x.by}${x.on_projector ? ' on the projector' : ''}`}`))) : 'Nothing was marked.'), [{ text: 'Close' }]);
   }
 
   /* Create a class, then add its students */
@@ -208,12 +208,12 @@
   async function revoke(c, s, after) {
     const line = (k, v) => [el('dt', k), el('dd', v)];
     if (await ask(`${s.name}'s passkey`, el('div', el('p.mut', s.roll), el('dl', line('Set up on', when(s.passkey_at, { day: 'numeric', month: 'short', year: 'numeric' })), line('Last used', s.passkey_used ? when(s.passkey_used) : 'Never')),
-      el('p.careful', el('b', 'Only revoke it if the student is standing in front of you'), ' with a new or reset phone. They are logged out, and set up the new phone with a code sent to their college email. The NTProxy team can see that you did this.')),
+      el('p.careful', el('b', 'Only revoke it if the student is standing in front of you'), ' with a new or reset phone. They are logged out, and set up the new phone with a code sent to their college email.')),
     [{ text: 'Cancel', kind: 'soft' }, { text: 'Revoke passkey', kind: 'warn', value: true, run: () => api(`/classrooms/${c.id}/students/${s.roll}/reset-passkey`, { method: 'POST' }).then(() => true) }])) { s.joined = false; after(); toast(`${s.name}: passkey revoked`); }
   }
   async function putAway(c) {
     const has = c.sessions.length;
-    if (await ask(`${has ? 'Archive' : 'Delete'} ${c.name}?`, has ? 'It disappears from your list. Its attendance is kept, and the NTProxy team can restore it.' : 'It has no sessions yet, so nothing else is lost.', [{ text: 'Cancel', kind: 'soft' }, { text: has ? 'Archive' : 'Delete', kind: 'warn', value: true, run: () => api('/classrooms/' + c.id, { method: 'DELETE' }).then(() => true) }])) { toast(has ? 'Class archived' : 'Class deleted'); location.hash = ''; }
+    if (await ask(`${has ? 'Archive' : 'Delete'} ${c.name}?`, has ? 'It disappears from your list. Its attendance is kept.' : 'It has no sessions yet, so nothing else is lost.', [{ text: 'Cancel', kind: 'soft' }, { text: has ? 'Archive' : 'Delete', kind: 'warn', value: true, run: () => api('/classrooms/' + c.id, { method: 'DELETE' }).then(() => true) }])) { toast(has ? 'Class archived' : 'Class deleted'); location.hash = ''; }
   }
 
   /* Projector password: always in view here, and never on a screen the class is looking at */

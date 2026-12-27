@@ -118,7 +118,7 @@ async function join(run, room, students) {
 }
 r.post('/classrooms/:id/students', prof, h(async req => {
   const c = await S.classroom(req.user, id(req.params.id)), { students, unknown } = await match(rolls(req.body.rolls));
-  if (!students.length) fail(400, 'None of these students are on the college list. Ask the NTProxy team to add them first.');
+  if (!students.length) fail(400, 'None of these students are on the college list.');
   return tx(async run => {
     const was = new Set((await run('SELECT roll FROM roster WHERE classroom_id = $1', [c.id])).map(s => s.roll)), fresh = students.filter(s => !was.has(s.roll));
     if (was.size + fresh.length > MAX) fail(400, `A classroom can hold up to ${MAX} students.`);
@@ -262,7 +262,7 @@ r.get('/sessions/:id/history', prof, h(async req => {
 }));
 
 /* Spreadsheets */
-const BY = { scan: 'Scan', professor: 'Professor', admin: 'NTProxy team' };
+const BY = { scan: 'Scan', professor: 'Professor', admin: 'Changed' };
 const file = (res, name, table) => {
   const safe = name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'attendance';
   res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${safe.replace(/[^\x20-\x7e]/g, '_')}.csv"; filename*=UTF-8''${encodeURIComponent(safe)}.csv` }).send(write(table));
