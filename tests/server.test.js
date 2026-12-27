@@ -1,0 +1,249 @@
+// Runs the real server against a throwaway database on this computer.
+// It erases that database, so it refuses any address that isn't local.
+const url = process.env.TEST_DATABASE_URL;
+Object.assign(process.env, { NODE_ENV: 'test', SESSION_SECRET: 't'.repeat(40), RP_ORIGIN: 'http://localhost:3999', DB_POOL_MAX: '10', PROXIES: '0' });
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), path = require('path'), { randomUUID } = require('crypto');
+const local = url && ['localhost', '127.0.0.1'].includes(new URL(url).hostname) && /test/.test(new URL(url).pathname);
+
+test('sessions that can still be missed, checked by counting', () => {
+  const { spare } = require('../lib/sessions'), ok = (p, h, min) => 100 * p >= min * h;
+  for (const min of [60, 75, 80]) for (let h = 1; h <= 60; h++) for (let p = 0; p <= h; p++) {
+    let n = 0; if (ok(p, h, min)) { while (ok(p, h + n + 1, min)) n++; } else while (!ok(p - n, h - n, min)) n--;
+    assert.equal(spare(p, h, min), n, `${p} of ${h} at ${min}%`);
+  }
+  assert.equal(spare(9, 12), 0); assert.equal(spare(10, 12), 1); assert.equal(spare(1, 4), -8);
+});
+
+test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local database whose name contains "test"' }, async t => {
+  const db = require('../lib/db'), { build } = require('../server'), qr = require('../lib/qr'), Phone = require('./phone'), codes = require('../lib/mail').capture();
+  db.connect(url);
+  await db.q('DROP SCHEMA public CASCADE'); await db.q('CREATE SCHEMA public'); await db.q(fs.readFileSync(path.join(__dirname, '../schema.sql'), 'utf8'));
+  const N = 200, rolls = Array.from({ length: N }, (_, i) => 'UI24CS' + String(i + 1).padStart(3, '0')), mail = r => r.toLowerCase() + '@iiitsurat.ac.in';
+  await db.q('INSERT INTO students (roll, name, email) SELECT x, $2 || x, lower(x) || $3 FROM unnest($1::text[]) x', [rolls, 'Student ', '@iiitsurat.ac.in']);
+  await db.q(`INSERT INTO students (roll, name, email) VALUES ('UI24EC001','New Person','ui24ec001@iiitsurat.ac.in')`);
+  await db.q(`INSERT INTO professors (name, email) VALUES ('Prof One','one@iiitsurat.ac.in'), ('Prof Two','two@iiitsurat.ac.in')`);
+  await db.q(`INSERT INTO admins (name, email) VALUES ('Admin','admin@iiitsurat.ac.in')`);
+  const server = await new Promise(r => { const s = build().listen(0, '127.0.0.1', () => r(s)); }), base = `http://127.0.0.1:${server.address().port}/api`;
+  const UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Mobile';
+  function browser(ua = UA) {
+    const jar = {};
+    const call = async (p, body, method, extra = {}) => {
+      const r = await fetch(base + p, { method: method || (body ? 'POST' : 'GET'), headers: { 'user-agent': ua, origin: 'http://localhost:3999', cookie: Object.entries(jar).map(x => x.join('=')).join('; '), ...(body || method ? { 'content-type': 'application/json' } : {}), ...extra }, body: body ? JSON.stringify(body) : method && method !== 'GET' ? '{}' : undefined });
+      for (const c of r.headers.getSetCookie()) { const [k, v] = c.split(';')[0].split('='); if (v) jar[k] = v; else delete jar[k]; }
+      const text = await r.text(); let data; try { data = JSON.parse(text); } catch { data = text; }
+      return { status: r.status, data };
+    };
+    return Object.assign(call, { jar });
+  }
+  const ok = async p => { const r = await p; assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data; };
+  const signIn = async (b, email, lost) => { const { request } = await ok(b('/code', { email, lost })); return ok(b('/code/verify', { request, code: codes.get(email) })); };
+  const setUp = async roll => { const b = browser(), ph = Phone('http://localhost:3999', 'localhost'); assert.equal((await signIn(b, mail(roll))).next, 'register'); const o = await ok(b('/passkey/register/options', {})); await ok(b('/passkey/register', { id: o.id, response: ph.create(o.options) })); return { b, ph, roll }; };
+  const scan = s => ({ code: qr.pack(s) + '.' + qr.sign(s, qr.step(Date.now())) });
+  const prof = browser('Windows NT'), other = browser('Windows NT'), admin = browser('Windows NT');
+  let room, people, live; const start = () => require('../lib/sessions').start(room.id, Date.now());
+
+  await t.test('email codes stop after five wrong tries, and professors get in', async () => {
+    const b = browser('Windows NT'), { request } = await ok(b('/code', { email: 'two@iiitsurat.ac.in' })), right = codes.get('two@iiitsurat.ac.in'), wrong = right === '0000' ? '1111' : '0000'; assert.match(right, /^\d{4}$/);
+    const all = await Promise.all(Array.from({ length: 12 }, () => b('/code/verify', { request, code: wrong })));
+    assert.ok(all.every(r => r.status === 400)); assert.equal((await b('/code/verify', { request, code: right })).status, 400);
+    await db.q('DELETE FROM email_codes');
+    await signIn(prof, 'one@iiitsurat.ac.in'); await signIn(other, 'two@iiitsurat.ac.in'); await signIn(admin, 'admin@iiitsurat.ac.in');
+    for (const code of ['5767', '0000']) { const { request: r } = await ok(b('/code', { email: 'two@iiitsurat.ac.in' })); if (codes.get('two@iiitsurat.ac.in') !== code) assert.equal((await b('/code/verify', { request: r, code })).status, 400); await db.q('DELETE FROM email_codes'); }
+    assert.equal((await browser('Windows NT')('/code', { email: mail(rolls[0]) })).data.code, 'phone');
+  });
+  await t.test('guesses at unknown emails are limited, and never block people on the list', async () => {
+    const b = browser('Windows NT'), got = []; for (let i = 0; i < 9; i++) got.push(...await Promise.all(Array.from({ length: 50 }, (_, k) => b('/code', { email: `x${i}-${k}@example.test` }))));
+    assert.equal(got.filter(r => r.status === 404).length, 400); assert.equal((await b('/code', { email: 'nobody@example.test' })).status, 429);
+    await db.q('DELETE FROM email_codes'); await ok(browser()('/code', { email: mail(rolls[0]) })); await ok(b('/code', { email: 'one@iiitsurat.ac.in' })); await db.q('DELETE FROM email_codes');
+  });
+  await t.test('200 students set up passkeys at once, then 200 sign in at once', async () => {
+    let t0 = Date.now(); people = await Promise.all(rolls.map(setUp)); t.diagnostic(`200 setups: ${Date.now() - t0} ms`);
+    t0 = Date.now();
+    const out = await Promise.all(people.map(async p => { const b = browser(), o = await ok(b('/passkey/options', {})); const r = await b('/passkey/login', { id: o.id, response: p.ph.get(o.options) }); return r.status === 200 && (await ok(b('/me'))).user.roll === p.roll; }));
+    t.diagnostic(`200 passkey sign-ins: ${Date.now() - t0} ms`);
+    assert.equal(out.filter(Boolean).length, N);
+    assert.equal((await ok(people[0].b('/me'))).user.roll, rolls[0], 'signing in elsewhere signs nobody out');
+  });
+  await t.test('a classroom is made from a CSV and stays private', async () => {
+    const c = await ok(prof('/class-list/check', { csv: 'Roll No,Name\n' + rolls.map(r => r.toLowerCase() + ',x').join('\n') + '\nUI24CS1,\nbad,\n' + rolls[0] + ',\nUI24EC001,New Person\n' }));
+    assert.equal(c.students.length, N + 1); assert.deepEqual(c.unknown.map(s => s.roll), ['UI24CS1']); assert.equal(c.problems.length, 2); assert.equal(c.students[0].name, 'Student UI24CS001');
+    room = await ok(prof('/classrooms', { name: 'DSA', students: c.students }));
+    assert.equal((await other('/classrooms/' + room.id)).status, 404); assert.equal((await ok(other('/classrooms'))).length, 0);
+    assert.equal((await ok(admin('/classrooms/' + room.id))).students.length, N + 1);
+    assert.equal((await people[0].b('/classrooms/' + room.id)).status, 403);
+    // By hand: pick from the college list. Unknown students are named, never added.
+    const list = await ok(prof('/college-list')); assert.equal(list.length, N + 1); assert.equal((await people[0].b('/college-list')).status, 403);
+    const R = `/classrooms/${room.id}/students`; assert.deepEqual(await ok(prof(R + '/remove', { rolls: rolls.slice(0, 3) })), { removed: 3 });
+    assert.deepEqual(await ok(prof(R, { rolls: [...rolls.slice(0, 4), 'UI24CS999'] })), { added: 3, unknown: ['UI24CS999'] });
+    assert.equal((await prof(R, { rolls: ['UI24CS999'] })).status, 400); assert.equal((await other(R, { rolls })).status, 404); assert.equal((await other(R + '/remove', { rolls })).status, 404);
+    assert.deepEqual(await ok(prof(R, { students: rolls.slice(1).map(roll => ({ roll })) }, 'PUT')), { added: 0, removed: 2 }); assert.deepEqual(await ok(prof(R, { students: [...rolls, 'UI24EC001'].map(roll => ({ roll })) }, 'PUT')), { added: 2, removed: 0 });
+    assert.equal((await prof('/classrooms', { name: 'x' }, 'POST', { origin: 'https://evil.example' })).status, 403);
+  });
+  await t.test('200 scans at once, twice each, mark everyone exactly once', async () => {
+    assert.equal((await admin(`/classrooms/${room.id}/start`, {})).status, 403);
+    live = (await ok(prof(`/classrooms/${room.id}/start`, {}))).session; assert.equal(await start(), live, 'a running lecture is reused');
+    assert.equal((await ok(prof(`/sessions/${live}/live?from=9e15`))).codes.length, 0, 'the dashboard never receives the QR');
+    const t0 = Date.now(), r = await Promise.all(people.flatMap(p => [p.b('/scan', scan(live)), p.b('/scan', scan(live))])); t.diagnostic(`400 scans: ${Date.now() - t0} ms`);
+    assert.ok(r.every(x => x.status === 200 && ['present', 'already'].includes(x.data.result)), JSON.stringify(r.find(x => x.status !== 200)?.data));
+    assert.equal((await db.one(`SELECT count(*)::int n FROM attendance_log WHERE session_id = $1`, [live])).n, N);
+    // The student sees it count at once. Nobody else's numbers move until the lecture ends.
+    const [mine] = await ok(people[0].b('/my/classes')); assert.deepEqual([mine.present, mine.held], [1, 1]); assert.equal((await ok(people[0].b('/my/classes/' + room.id))).length, 1);
+    assert.ok((await ok(prof('/classrooms/' + room.id))).students.every(s => !s.held && !s.present), 'the professor counts it only once it has ended');
+    // A computer cannot be a student, even with a phone's sign-in.
+    const lap = browser('Windows NT'); Object.assign(lap.jar, people[0].b.jar); assert.equal((await lap('/scan', scan(live))).data.code, 'phone'); assert.equal((await ok(lap('/me'))).user, null); assert.equal((await lap('/my/classes')).status, 401);
+    const page = ua => fetch(base.replace('/api', '/student'), { headers: { 'user-agent': ua } }).then(r => r.text()); assert.match(await page('Windows NT'), /Open this on your phone/); assert.doesNotMatch(await page(UA), /Open this on your phone/);
+    const old = { code: qr.pack(live) + '.' + qr.sign(live, qr.step(Date.now()) - 6) }; assert.equal((await people[0].b('/scan', old)).status, 410);
+  });
+  const mark = (b, roll, present, x = {}) => b(`/sessions/${live}/marks`, { marks: [{ id: x.id || randomUUID(), roll, present, ...(x.undoes ? { undoes: x.undoes } : {}) }], reason: x.reason });
+  const now = async roll => { const m = (await ok(prof('/sessions/' + live))).marks.find(m => m[0] === roll); return m ? m.slice(1).join('') : ''; };
+  await t.test('the professor overrides a scan, undo brings it back, retries change nothing', async () => {
+    const id = randomUUID(), r = rolls[4];
+    await ok(mark(prof, r, false, { id })); assert.equal(await now(r), '0p'); assert.equal((await ok(people[4].b('/scan', scan(live)))).result, 'absent');
+    await ok(mark(prof, r, false, { undoes: id })); assert.equal(await now(r), '1s'); await ok(mark(prof, r, false, { id })); assert.equal(await now(r), '1s');
+    assert.equal((await mark(other, r, false)).status, 404); assert.equal((await mark(people[4].b, r, true)).status, 403);
+  });
+  await t.test('a scan before signing in is kept while the phone verifies, even past End', async () => {
+    const p = people[9]; await db.q('DELETE FROM attendance_log WHERE session_id=$1 AND roll=$2', [live, p.roll]); await db.q('UPDATE attendance SET present=false, source=NULL WHERE session_id=$1 AND roll=$2', [live, p.roll]);
+    const b = browser(), s = await b('/scan', scan(live)); assert.equal(s.status, 401); assert.ok(s.data.ticket);
+    const o = await ok(b('/passkey/options', {}));
+    await new Promise(r => setTimeout(r, 5)); await ok(prof(`/sessions/${live}/end`, {}));
+    assert.equal((await ok(b('/passkey/login', { id: o.id, ticket: s.data.ticket, response: p.ph.get(o.options) }))).scan.result, 'present');
+    assert.equal((await ok(p.b('/scan', scan(live)))).result, 'closed');
+    const x = await ok(b('/passkey/options', {})); assert.equal((await b('/passkey/login', { id: x.id, ticket: s.data.ticket.slice(0, -2) + 'AA', response: p.ph.get(x.options) })).data.scan.result, 'late');
+  });
+  await t.test('admin changes need a reason and the professor sees them', async () => {
+    assert.equal((await mark(admin, rolls[7], false)).status, 400);
+    await ok(mark(admin, rolls[7], false, { reason: 'Left early' })); assert.equal(await now(rolls[7]), '0a');
+    const h = (await ok(prof(`/sessions/${live}/history`)))[0]; assert.deepEqual([h.source, h.by, h.reason, h.roll], ['admin', 'Admin', 'Left early', rolls[7]]);
+  });
+  await t.test('a projector can change only the lecture it started, and only until it ends', async () => {
+    const X = { 'x-nt-screen': 'projector' }, pc = browser('Windows NT'), password = 'Blue mango 42';
+    assert.equal((await ok(prof('/projector-password'))).set, false);
+    for (const bad of ['short1', 'password123', '12345678', 'Prof 12345', 'aaaaaaaaa']) assert.equal((await prof('/projector-password', { password: bad })).status, 400, bad);
+    await ok(prof('/projector-password', { password })); assert.match((await other('/projector-password', { password })).data.error, /easy to guess/);
+    // The professor can read it back exactly as typed. The database alone shows nothing, and it opens for nobody else.
+    assert.equal((await ok(prof('/projector-password'))).password, password); assert.equal((await ok(other('/projector-password'))).password, null);
+    const [me, you] = await db.q('SELECT * FROM professors ORDER BY id'); assert.doesNotMatch(JSON.stringify(me), /mango/i); assert.doesNotMatch(Buffer.from(me.projector_sealed, 'base64url').toString('latin1'), /mango/i);
+    await db.q('UPDATE professors SET projector_sealed = $2 WHERE id = $1', [you.id, me.projector_sealed]); assert.equal((await ok(other('/projector-password'))).password, null); await db.q('UPDATE professors SET projector_sealed = NULL WHERE id = $1', [you.id]);
+    for (const b of [admin, people[0].b]) assert.equal((await b('/projector-password')).status, 403);
+    for (const bad of ['', 'Prof', 'blue mango']) assert.equal((await pc('/projector', { password: bad })).status, 400);
+    await ok(pc('/projector', { password: password.toLowerCase() }));
+    assert.equal((await pc('/classrooms/' + room.id, undefined, 'GET', X)).status, 403); assert.equal((await pc(`/sessions/${live}`, undefined, 'GET', X)).status, 404);
+    assert.equal((await pc('/classrooms')).status, 401, 'the projector sign-in is not a normal sign-in');
+    const s2 = (await ok(pc(`/classrooms/${room.id}/start`, {}, 'POST', X))).session, m = { marks: [{ id: randomUUID(), roll: rolls[0], present: true }] };
+    await ok(pc(`/sessions/${s2}/marks`, m, 'POST', X)); assert.equal((await pc(`/sessions/${live}/marks`, m, 'POST', X)).status, 404);
+    await ok(pc(`/sessions/${s2}/end`, {}, 'POST', X)); assert.equal((await pc(`/sessions/${s2}/marks`, m, 'POST', X)).status, 404);
+  });
+  await t.test('no address lets a projector sign-in see or change a past lecture', async () => {
+    const X = { 'x-nt-screen': 'projector' }, pc = browser('Windows NT'), past = live; await ok(pc('/projector', { password: 'blue mango 42' }));
+    const all = async () => JSON.stringify(await Promise.all(['SELECT * FROM attendance WHERE session_id <> ALL($1) ORDER BY session_id, roll', 'SELECT * FROM attendance_log WHERE session_id <> ALL($1) ORDER BY seq', 'SELECT * FROM sessions WHERE id <> ALL($1) ORDER BY id'].map(s => db.q(s, [mine]))
+      .concat(['SELECT * FROM roster ORDER BY classroom_id, roll', 'SELECT * FROM classrooms ORDER BY id', 'SELECT * FROM professors ORDER BY id', 'SELECT * FROM students ORDER BY id', 'SELECT * FROM passkeys ORDER BY id'].map(s => db.q(s)))));
+    const mine = [], old = await db.one("SELECT id, roll FROM attendance_log WHERE session_id = $1 AND source = 'professor' AND undoes IS NULL LIMIT 1", [past]), before = await all(); assert.ok(old);
+    const body = () => ({ marks: [{ id: randomUUID(), roll: old.roll, present: true }, { id: randomUUID(), roll: old.roll, present: false, undoes: old.id }], rolls: [rolls[0]], students: [{ roll: rolls[0] }], name: 'Changed', reason: 'x', approve: true, password: 'Another one 77', email: 'x@iiitsurat.ac.in', roll: 'UI24CS900' });
+    const routes = [['', '../routes/classes'], ['', '../routes/scan'], ['/admin', '../routes/admin']].flatMap(([at, f]) => require(f).stack.filter(l => l.route).flatMap(l => Object.keys(l.route.methods).map(m => [m.toUpperCase(), at + l.route.path])));
+    assert.ok(routes.length > 30, routes.length + ' addresses');
+    // Allowed by design: its own list of classrooms, and starting one.
+    const free = new Set(['GET /classrooms', 'POST /classrooms/:id/start']);
+    const sweep = async () => { for (const [m, p] of routes) {
+      if (free.has(m + ' ' + p)) continue;
+      const u = p.replace(':roll', rolls[0]).replace(/:\w+/, /classrooms/.test(p) ? room.id : past).replace(/:\w+/g, 'students'), r = await pc(u, m === 'GET' ? undefined : body(), m, X);
+      assert.ok([400, 401, 403, 404].includes(r.status), `${m} ${p} answered ${r.status}`); assert.ok(r.status !== 400 || !/sessions/.test(p), `${m} ${p} was refused only for its content`);
+    } };
+    await sweep(); // signed in, nothing running
+    const now2 = (await ok(pc(`/classrooms/${room.id}/start`, {}, 'POST', X))).session; mine.push(now2); await sweep(); // while its own lecture runs
+    await ok(pc(`/sessions/${now2}/marks`, { marks: [{ id: randomUUID(), roll: old.roll, present: false, undoes: old.id }] }, 'POST', X)); // undoing a mark of the past lecture from here does nothing
+    assert.equal((await db.one('SELECT count(*)::int n FROM attendance_log WHERE session_id = $1', [now2])).n, 0);
+    await ok(pc(`/sessions/${now2}`, undefined, 'DELETE', X)); assert.equal(await all(), before, 'nothing outside its own lecture changed');
+    // A new password signs out whoever used the old one. Saving the same one again does not.
+    assert.equal((await ok(prof('/projector-password', { password: 'BLUE mango 42' }))).signed_out, 0); assert.ok((await ok(pc('/me', undefined, 'GET', X))).user);
+    assert.ok((await ok(prof('/projector-password', { password: 'Green mango 43' }))).signed_out >= 1); assert.equal((await ok(pc('/me', undefined, 'GET', X))).user, null); assert.equal((await pc('/projector', { password: 'blue mango 42' })).status, 400);
+  });
+  await t.test('100 typed entries match the export exactly', async () => {
+    const Marking = require('../public/js/marking'), id = await start(), s = await ok(prof('/sessions/' + id));
+    const m = new Marking({ students: s.students, marks: s.marks, newId: randomUUID }), want = new Set();
+    for (let i = 1; i <= 100; i++) { const n = (i * 37) % 200 + 1, absent = i % 9 === 0; m.type((absent ? '-cs' : 'cs') + n); m.enter(); const r = 'UI24CS' + String(n).padStart(3, '0'); absent ? want.delete(r) : want.add(r); if (i % 13 === 0) { const b = m.batch(); m.saved(b, (await ok(prof(`/sessions/${id}/marks`, { marks: b }))).marks); } }
+    const b = m.batch(); m.saved(b, (await ok(prof(`/sessions/${id}/marks`, { marks: b }))).marks); await ok(prof(`/sessions/${id}/end`, {}));
+    const csv = (await ok(prof(`/sessions/${id}/csv`))).trim().split('\r\n').slice(1).map(l => l.split(','));
+    assert.equal(csv.length, N + 1); assert.deepEqual(new Set(csv.filter(l => l[2] === 'Present').map(l => l[0])), want); assert.equal(m.count, want.size);
+    const all = (await ok(prof(`/classrooms/${room.id}/csv`))).trim().split('\r\n'); assert.equal(all.length, N + 2); assert.equal(all[0].split(',').length, 2 + 3 + 3);
+  });
+  await t.test('a session can be archived and put back, and everyone sees the same count', async () => {
+    const three = [60, 61, 62].map(i => rolls[i]), c = await ok(prof('/classrooms', { name: 'Maths', students: three.map(roll => ({ roll })) }));
+    const hold = async here => { const { session } = await ok(prof(`/classrooms/${c.id}/start`, {})); if (here.length) await ok(prof(`/sessions/${session}/marks`, { marks: here.map(roll => ({ id: randomUUID(), roll, present: true })) })); assert.equal((await prof(`/sessions/${session}/counts`, { counts: false })).status, 409, 'not while it runs'); await ok(prof(`/sessions/${session}/end`, {})); return session; };
+    const good = await hold(three), bad = await hold(three.slice(0, 1)), set = (b, counts, reason) => b(`/sessions/${bad}/counts`, { counts, reason });
+    // How many sessions each page believes were held.
+    const seen = async () => {
+      const [mine, days, page, home, all, csv, one, rooms] = await Promise.all([people[61].b('/my/classes'), people[61].b('/my/classes/' + c.id), prof('/classrooms/' + c.id), prof('/sessions'), admin('/admin/lectures'), prof(`/classrooms/${c.id}/csv`), prof(`/classrooms/${c.id}/students/${three[1]}`), admin('/admin/classrooms')].map(ok)), me = mine.find(x => x.id === c.id);
+      const n = new Set([me.held, days.length, page.students.find(s => s.roll === three[1]).held, page.sessions.filter(s => s.counted).length, home.filter(s => s.classroom === c.id && s.counted).length, all.filter(s => s.class === 'Maths' && s.counted).length, csv.split('\r\n')[0].split(',').length - 5, one.sessions.length, rooms.find(r => r.id === c.id).lectures]);
+      assert.equal(n.size, 1, 'pages disagree: ' + [...n]); return [me.held, me.present, me.spare, page.sessions.find(s => s.id === bad).archived];
+    };
+    assert.deepEqual(await seen(), [2, 1, -2, false]);
+    assert.equal((await set(other, false)).status, 404); assert.equal((await set(people[61].b, false)).status, 403); assert.equal((await set(prof, 'no')).status, 400);
+    await ok(set(prof, false)); await ok(set(prof, false)); assert.deepEqual(await seen(), [1, 1, 0, true]);
+    assert.equal((await ok(prof('/sessions/' + bad))).decided.by, 'Prof One'); assert.equal((await ok(prof(`/sessions/${bad}/history`))).filter(x => !x.roll).length, 1, 'pressing twice is kept once');
+    assert.equal((await set(admin, true)).status, 400); await ok(set(admin, true, 'It was a real class')); assert.deepEqual(await seen(), [2, 1, -2, false]);
+    const top = (await ok(prof(`/sessions/${bad}/history`)))[0]; assert.deepEqual([top.counts, top.by, top.reason, top.source], [true, 'Admin', 'It was a real class', 'admin']);
+    const log = (await ok(admin('/admin/changes')))[0]; assert.deepEqual([log.roll, log.counts, log.class, log.reason], [null, true, 'Maths', 'It was a real class']);
+    // Its only scan is corrected to absent: it stops counting on every page, not just one.
+    await ok(prof(`/sessions/${bad}/marks`, { marks: [{ id: randomUUID(), roll: three[0], present: false }] })); assert.deepEqual(await seen(), [1, 1, 0, false]);
+    // Nobody came, and the professor says it counts.
+    await ok(set(prof, true)); assert.deepEqual(await seen(), [2, 1, -2, false]); await ok(set(prof, false)); assert.deepEqual(await seen(), [1, 1, 0, true]);
+    assert.equal((await ok(prof('/sessions/' + good))).decided, null); await assert.rejects(db.q("INSERT INTO session_log (session_id, counts, source, actor_id) VALUES ($1, true, 'admin', 1)", [good]), /check/);
+  });
+  await t.test('the scanner hears only about its own running classes', async () => {
+    const c = (await ok(prof('/classrooms'))).find(x => x.name === 'Maths'), now = i => ok(people[i].b('/my/now')); assert.deepEqual(await now(60), []);
+    const { session } = await ok(prof(`/classrooms/${c.id}/start`, {})); assert.deepEqual(await now(60), [{ name: 'Maths', present: false, open: true }]); assert.deepEqual(await now(0), []);
+    await ok(people[60].b('/scan', scan(session))); assert.deepEqual(await now(60), [{ name: 'Maths', present: true, open: true }]);
+    await db.q("UPDATE sessions SET qr_closes_at = now() - interval '1 second' WHERE id = $1", [session]); assert.deepEqual(await now(61), [{ name: 'Maths', present: false, open: false }]);
+    await ok(prof(`/sessions/${session}/end`, {})); assert.deepEqual(await now(60), []); assert.equal((await prof('/my/now')).status, 403);
+  });
+  await t.test('a professor can use an email code on a classroom PC, and it opens nothing else', async () => {
+    const X = { 'x-nt-screen': 'projector' }, pc = browser('Windows NT'), go = (p, body) => pc(p, body, 'POST', X), left = async () => (await ok(pc('/me', undefined, 'GET', X))).user.left / 60e3;
+    for (const email of ['admin@iiitsurat.ac.in', mail(rolls[0])]) assert.equal((await go('/code', { email })).status, 403);
+    // Someone else on campus has used up the wrong passwords for new PCs. The email way still works.
+    const prank = browser('Windows NT'); for (let i = 0; i < 40; i++) await prank('/projector', { password: 'wrong guess ' + i }); assert.equal((await go('/projector', { password: 'green mango 43' })).status, 429);
+    const { request } = await ok(go('/code', { email: 'one@iiitsurat.ac.in' })); assert.equal((await ok(go('/code/verify', { request, code: codes.get('one@iiitsurat.ac.in') }))).next, 'projector');
+    assert.equal((await pc('/classrooms')).status, 401); assert.equal((await pc('/classrooms/' + room.id, undefined, 'GET', X)).status, 403); assert.ok(await left() <= 20);
+    const begin = async () => (await ok(go(`/classrooms/${room.id}/start`, {}))).session, one = await begin(); assert.ok(await left() > 240);
+    await ok(pc('/sessions/' + one, undefined, 'DELETE', X)); assert.ok(await left() <= 2, 'after discarding'); const two = await begin(); await ok(go(`/sessions/${two}/end`, {})); assert.ok(await left() <= 2, 'after ending');
+    await ok(go('/projector', { password: 'green mango 43' })); // this PC is known now, so strangers' guesses no longer matter
+    // Nobody ended it: the PC is signed out together with the lecture.
+    const three = await begin(); await db.q("UPDATE sessions SET started_at = now() - interval '5 hours' WHERE id = $1", [three]); await require('../server').tidy(); assert.equal((await ok(pc('/me', undefined, 'GET', X))).user, null);
+  });
+  await t.test('someone with a passkey gets no email, unless that phone is gone', async () => {
+    const b = browser(), email = mail(rolls[30]); codes.delete(email);
+    assert.deepEqual(await ok(b('/code', { email })), { next: 'passkey', email }); assert.equal(codes.has(email), false);
+    assert.equal((await signIn(b, email, true)).next, 'passkey'); assert.equal((await ok(b('/me'))).user.next, 'passkey');
+    const first = browser(); assert.equal((await signIn(first, 'ui24ec001@iiitsurat.ac.in')).next, 'register'); assert.equal((await ok(first('/me'))).user.next, 'register');
+  });
+  await t.test("an admin sees one student's whole record and can reset their passkey", async () => {
+    const { id } = await db.one('SELECT id FROM students WHERE roll = $1', [rolls[61]]), at = '/admin/people/students/' + id, s = await ok(admin(at)), dsa = s.classes.find(c => c.name === 'DSA');
+    assert.deepEqual([s.roll, s.ready, s.active, s.classes.length], [rolls[61], true, true, 2]); assert.equal(s.sessions.length, s.classes.reduce((n, c) => n + c.held, 0)); assert.equal(s.sessions.filter(x => x.class === 'DSA' && x.present).length, dsa.present);
+    for (const b of [prof, people[61].b]) { assert.equal((await b(at)).status, 403); assert.equal((await b(at + '/reset-passkey', {})).status, 403); } assert.equal((await admin('/admin/people/students/999999')).status, 404);
+    await ok(admin(at + '/reset-passkey', {})); assert.equal((await ok(people[61].b('/me'))).user, null); assert.equal((await admin(at + '/reset-passkey', {})).status, 404); assert.equal((await ok(admin(at))).ready, false);
+    const log = (await ok(admin('/admin/resets'))).find(r => r.roll === rolls[61]); assert.deepEqual([log.status, log.by_professor, log.direct, log.decided_by], ['approved', false, true, 'Admin']); assert.equal((await signIn(browser(), mail(rolls[61]))).next, 'register');
+  });
+  await t.test('a student sees their own classes, and an approved reset removes the passkey', async () => {
+    const [c] = await ok(people[0].b('/my/classes')); assert.equal(c.name, 'DSA'); assert.equal(c.held, 3); assert.equal((await ok(people[0].b('/my/classes/' + room.id))).length, 3);
+    const b = browser(); assert.equal((await signIn(b, mail(rolls[1]), true)).next, 'passkey'); await ok(b('/passkey/reset', {})); await ok(b('/passkey/reset', {}));
+    const [q] = await ok(admin('/admin/resets')); assert.equal((await prof('/admin/resets')).status, 403); await ok(admin('/admin/resets/' + q.id, { approve: true }));
+    assert.equal((await ok(people[1].b('/me'))).user, null); const o = await ok(browser()('/passkey/options', {})); assert.equal((await browser()('/passkey/login', { id: o.id, response: people[1].ph.get(o.options) })).data.code, 'no-passkey');
+    for (const p of ['/admin/overview', '/admin/classrooms', '/admin/lectures', '/admin/changes', '/admin/people/students', '/admin/people/admins']) await ok(admin(p));
+  });
+  await t.test('a professor can reset passkeys only for their own students, and admins see it', async () => {
+    const p = people[20], at = `/classrooms/${room.id}/students/${p.roll}/reset-passkey`;
+    assert.equal((await other(at, {})).status, 404); assert.equal((await p.b(at, {})).status, 403);
+    const mine = await ok(other('/classrooms', { name: 'Empty', students: [{ roll: rolls[21] }] }));
+    assert.equal((await other(`/classrooms/${mine.id}/students/${p.roll}/reset-passkey`, {})).status, 404); assert.ok((await ok(p.b('/me'))).user);
+    const seen = await ok(prof(`/classrooms/${room.id}/students/${p.roll}`)); assert.deepEqual([seen.roll, seen.joined, Array.isArray(seen.sessions)], [p.roll, true, true]);
+    assert.equal((await other(`/classrooms/${room.id}/students/${p.roll}`)).status, 404); assert.equal((await p.b(`/classrooms/${room.id}/students/${p.roll}`)).status, 403);
+    await ok(prof(at, {})); assert.equal((await ok(p.b('/me'))).user, null); assert.equal((await prof(at, {})).status, 404);
+    const log = (await ok(admin('/admin/resets'))).find(r => r.roll === p.roll); assert.deepEqual([log.status, log.by_professor, log.decided_by], ['approved', true, 'Prof One']);
+    assert.equal((await signIn(browser(), mail(p.roll))).next, 'register');
+  });
+  await t.test('a database failure is an error message, not a crash', async () => {
+    await db.q('ALTER TABLE logins RENAME TO x'); const r = await Promise.all(people.slice(0, 20).map(p => p.b('/scan', scan(live)))); await db.q('ALTER TABLE x RENAME TO logins');
+    assert.ok(r.every(x => x.status === 503)); await ok(prof('/me'));
+  });
+  server.closeAllConnections(); server.close(); await db.close();
+});

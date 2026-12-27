@@ -1,0 +1,17 @@
+node_modules/
+.env
+.env.*
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.vs/
+.claude/
+
+# Practice tools and real lists stay on the laptop.
+scripts/
+output/
+lists/
+media/
+*.csv
+*.xlsx

@@ -1,0 +1,7 @@
+// The files kept on phones only change when sw.js gets a new number, so a change without one would never reach them.
+const test = require('node:test'), assert = require('node:assert'), fs = require('fs'), path = require('path'), crypto = require('crypto');
+test('sw.js has a new number whenever a saved file changed', () => {
+  const dir = path.join(__dirname, '../public'), sw = fs.readFileSync(path.join(dir, 'sw.js'), 'utf8'), name = /NAME = '([^']+)'/.exec(sw)[1], list = [...sw.match(/SHELL = \[([^\]]+)/)[1].matchAll(/'([^']+)'/g)].map(m => m[1]), h = crypto.createHash('sha256').update(name);
+  for (const f of list) { const p = path.join(dir, path.extname(f) ? f : f + '.html'), b = fs.readFileSync(p); h.update(f).update(/\.(woff2|webp|png)$/.test(p) ? b : b.toString('utf8').replace(/\r\n/g, '\n')); }
+  const now = h.digest('hex').slice(0, 12); assert.equal(/shell: (\w+)/.exec(sw)[1], now, `a saved file changed: raise NAME in sw.js, then run this again and write shell: ${now}`);
+});

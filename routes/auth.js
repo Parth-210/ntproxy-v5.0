@@ -1,0 +1,157 @@
+const { randomInt, randomBytes, randomUUID } = require('crypto');
+const wa = require('@simplewebauthn/server');
+const { q, one, tx } = require('../lib/db');
+const { h, fail, limiter } = require('../lib/http');
+const { signIn, signOut, load, need, seal, unseal, cookies, setCookie, sha, projectorKey, wantsProjector } = require('../lib/auth');
+const { sendCode } = require('../lib/mail');
+const device = require('../lib/device');
+const { recordScan } = require('./scan');
+const { rpID, origin } = require('../lib/config');
+const r = require('express').Router();
+
+const phoneOnly = req => { if (!device.isMobileDevice(req)) fail(403, 'Students use NTProxy on their phone. Open it there.', 'phone'); };
+const lost = 'This sign-in expired. Please try again.';
+// The whole college can share one campus address, so people on the list are never held up by
+// guesses at other emails. Each email also has its own limit below. Staff skip the student one.
+const unlisted = limiter(400, 10 * 60e3), students = limiter(3000, 10 * 60e3);
+
+r.post('/code', h(async (req, res) => {
+  const email = String(req.body.email || '').trim().toLowerCase();
+  if (!/^[^\s@]{1,100}@[^\s@]{1,100}$/.test(email)) fail(400, 'Enter your full college email.');
+  const who = await find(email), busy = 'Too many codes were requested here. Wait a few minutes.';
+  if (!who && unlisted.blocked(req.ip)) fail(429, busy);
+  if (!who) unlisted.hit(req.ip);
+  if (!who) fail(404, "This email isn't on the college list. Check the spelling, or ask your admin.", 'unknown');
+  if (wantsProjector(req) && who.role !== 'professor') fail(403, 'Only professors can sign in on this screen.');
+  if (who.role === 'student') {
+    phoneOnly(req);
+    if (req.body.passkey === false) fail(400, "This browser can't keep a passkey.", 'browser'); // before a code is spent on it
+    // With a passkey there is no email step, unless they say that phone is gone.
+    if (req.body.lost !== true && await hasPasskey(who.id)) return { next: 'passkey', email };
+  }
+  const recent = await one(`SELECT count(*)::int AS hour, count(*) FILTER (WHERE sent_at > now() - interval '30 seconds')::int AS just FROM email_codes WHERE email = $1 AND sent_at > now() - interval '1 hour'`, [email]);
+  if (recent.just) fail(429, 'A code was just sent. Wait 30 seconds before asking for another.', 'wait');
+  if (recent.hour >= 10) fail(429, 'Too many codes for this email. Try again in an hour.');
+  if (who.role === 'student') { if (students.blocked(req.ip)) fail(429, busy); students.hit(req.ip); }
+  const id = randomBytes(18).toString('base64url'), code = String(randomInt(0, 1e4)).padStart(4, '0');
+  await q(`INSERT INTO email_codes (id, email, code_hash, expires_at) VALUES ($1,$2,$3, now() + interval '10 minutes')`, [id, email, sha(id + code)]);
+  try { await sendCode(email, code); }
+  catch (e) {
+    console.error('Code email failed:', e.message);
+    await q('DELETE FROM email_codes WHERE id = $1', [id]);
+    fail(502, e.busy ? 'Many people are signing in right now. Try again in a minute.' : "The email couldn't be sent. Please try again.", 'mail');
+  }
+  return { request: id, email };
+}));
+const hasPasskey = async student => !!await one('SELECT id FROM passkeys WHERE student_id = $1', [student]);
+const find = async email => {
+  const w = await one(`SELECT 'admin' AS role, id FROM admins WHERE email = $1 AND active UNION ALL SELECT 'professor', id FROM professors WHERE email = $1 AND active UNION ALL SELECT 'student', id FROM students WHERE email = $1 AND active LIMIT 1`, [email]);
+  return w;
+};
+
+r.post('/code/verify', h(async (req, res) => {
+  const code = String(req.body.code || '').replace(/\s/g, ''), id = String(req.body.request || '');
+  // Count the try before checking it, so parallel guesses can't exceed five.
+  const c = await one('UPDATE email_codes SET tries = tries + 1 WHERE id = $1 AND expires_at > now() AND tries < 5 RETURNING email, code_hash, tries', [id]);
+  if (!c) fail(400, 'This code has expired. Ask for a new one.', 'expired');
+  if (sha(id + code) !== c.code_hash) fail(400, c.tries < 5 ? `That code isn't right. ${5 - c.tries} ${c.tries === 4 ? 'try' : 'tries'} left.` : 'Too many wrong tries. Ask for a new code.', c.tries < 5 ? 'wrong' : 'expired');
+  if (!await one('DELETE FROM email_codes WHERE id = $1 RETURNING id', [id])) fail(400, 'This code was already used.', 'expired');
+  const who = await find(c.email) || fail(403, 'This account is no longer active.');
+  // On a classroom PC the code opens only the classroom screen, never the professor's own pages.
+  if (wantsProjector(req)) {
+    if (who.role !== 'professor') fail(403, 'Only professors can sign in on this screen.');
+    trust(req, res); await signIn(res, 'professor', who.id, 'projector'); return { role: 'professor', next: 'projector' };
+  }
+  if (who.role !== 'student') { await signIn(res, who.role, who.id); return { role: who.role, next: 'home' }; }
+  phoneOnly(req);
+  await signIn(res, 'student', who.id, 'setup');
+  return { role: 'student', next: await hasPasskey(who.id) ? 'passkey' : 'register' };
+}));
+
+r.get('/me', h(async (req, res) => {
+  const u = await load(req, res);
+  return { user: u && { role: u.role, name: u.name, email: u.email, roll: u.roll || undefined, kind: u.kind, session: u.session_id || undefined,
+    // Where a student who confirmed their code stopped, and how long a classroom PC stays signed in.
+    next: u.kind === 'setup' ? (await hasPasskey(u.id) ? 'passkey' : 'register') : undefined, left: u.kind === 'projector' ? u.expires_at - Date.now() : undefined } };
+}));
+r.post('/logout', h(async (req, res) => { await signOut(req, res); return { ok: true }; }));
+
+/* Passkeys */
+async function remember(purpose, challenge, student) {
+  const id = randomBytes(18).toString('base64url');
+  await q(`INSERT INTO challenges (id, purpose, student_id, challenge, expires_at) VALUES ($1,$2,$3,$4, now() + interval '5 minutes')`, [id, purpose, student || null, challenge]);
+  return id;
+}
+r.post('/passkey/register/options', need('setup'), h(async req => {
+  phoneOnly(req);
+  if (await hasPasskey(req.user.id)) fail(409, 'You already have a passkey. Use it to sign in.', 'has-passkey');
+  const options = await wa.generateRegistrationOptions({
+    rpName: 'NTProxy', rpID, userName: req.user.email, userDisplayName: req.user.name, userID: new TextEncoder().encode('student:' + req.user.id), attestationType: 'none',
+    // Saved on the phone, so signing in later needs no email.
+    authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'required', userVerification: 'required' }
+  });
+  return { id: await remember('register', options.challenge, req.user.id), options };
+}));
+r.post('/passkey/register', need('setup'), h(async (req, res) => {
+  phoneOnly(req);
+  const c = await one(`DELETE FROM challenges WHERE id = $1 AND purpose = 'register' AND student_id = $2 AND expires_at > now() RETURNING challenge`, [String(req.body.id), req.user.id]) || fail(400, lost, 'expired');
+  const v = await wa.verifyRegistrationResponse({ response: req.body.response, expectedChallenge: c.challenge, expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: true }).catch(e => { console.warn('Passkey not accepted:', e.message); });
+  if (!v?.verified) fail(400, "The passkey couldn't be saved. Please try again.");
+  const k = v.registrationInfo.credential;
+  const saved = await one('INSERT INTO passkeys (id, student_id, public_key, counter, transports, last_used_at) VALUES ($1,$2,$3,$4,$5, now()) ON CONFLICT DO NOTHING RETURNING id', [k.id, req.user.id, Buffer.from(k.publicKey), k.counter, k.transports || []]);
+  if (!saved) fail(409, 'You already have a passkey. Use it to sign in.', 'has-passkey');
+  await q('DELETE FROM logins WHERE token_hash = $1', [req.user.token_hash]);
+  await signIn(res, 'student', req.user.id);
+  return { ok: true, ...(await scanWith(req, { id: req.user.id, roll: req.user.roll })) };
+}));
+
+r.post('/passkey/options', h(async req => {
+  phoneOnly(req);
+  // No account named: the phone offers whichever NTProxy passkey it holds.
+  const options = await wa.generateAuthenticationOptions({ rpID, userVerification: 'required' });
+  return { id: await remember('login', options.challenge), options };
+}));
+r.post('/passkey/login', h(async (req, res) => {
+  phoneOnly(req);
+  const a = req.body.response || {};
+  if (a.authenticatorAttachment && a.authenticatorAttachment !== 'platform') fail(400, 'Use the passkey saved on this phone.');
+  const c = await one(`DELETE FROM challenges WHERE id = $1 AND purpose = 'login' AND expires_at > now() RETURNING challenge`, [String(req.body.id)]) || fail(400, lost, 'expired');
+  const k = await one(`SELECT k.*, s.roll FROM passkeys k JOIN students s ON s.id = k.student_id AND s.active WHERE k.id = $1`, [String(a.id)])
+    || fail(403, "This passkey isn't registered any more. Sign in with your email to set up a new one.", 'no-passkey');
+  const v = await wa.verifyAuthenticationResponse({
+    response: a, expectedChallenge: c.challenge, expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: true,
+    credential: { id: k.id, publicKey: new Uint8Array(k.public_key), counter: Number(k.counter), transports: k.transports }
+  }).catch(e => { console.warn('Passkey not accepted:', e.message); });
+  if (!v?.verified) fail(400, "Your passkey couldn't be checked. Please try again.");
+  // Fails if an admin reset the passkey while this was being checked.
+  if (!await one('UPDATE passkeys SET counter = GREATEST(counter, $2), last_used_at = now() WHERE id = $1 RETURNING id', [k.id, v.authenticationInfo.newCounter])) fail(403, 'Your passkey was reset. Sign in with your email.', 'no-passkey');
+  await signIn(res, 'student', k.student_id);
+  return { ok: true, ...(await scanWith(req, { id: k.student_id, roll: k.roll })) };
+}));
+// A scan made before signing in is carried here as a sealed ticket and saved now.
+async function scanWith(req, student) {
+  if (!req.body.ticket) return {};
+  const t = unseal('scan', req.body.ticket);
+  return { scan: t ? await recordScan(t.session, student, t.at) : { result: 'late' } };
+}
+r.post('/passkey/reset', need('setup'), h(async req => {
+  if (!await hasPasskey(req.user.id)) fail(409, 'You have no passkey to reset.');
+  await q('INSERT INTO reset_requests (student_id) VALUES ($1) ON CONFLICT DO NOTHING', [req.user.id]);
+  return { ok: true };
+}));
+
+/* Projector password */
+// A PC that has signed in before keeps its own count, so wrong guesses made elsewhere on
+// campus can never lock it out. A new PC can always use an email code instead.
+const perPc = limiter(8, 10 * 60e3), strangers = limiter(30, 60 * 60e3), known = req => unseal('pc', cookies(req).nt_known);
+const trust = (req, res) => setCookie(res, 'nt_known', seal('pc', { id: known(req)?.id || randomUUID(), until: Date.now() + 365 * 86400e3 }), 365 * 86400e3);
+r.post('/projector', h(async (req, res) => {
+  const pc = known(req), gate = pc ? perPc : strangers, key = pc ? pc.id : req.ip;
+  if (gate.blocked(key)) fail(429, 'Too many wrong passwords here. Use an email code instead.', 'wait');
+  const p = await one('SELECT id, name FROM professors WHERE projector_key = $1 AND active', [projectorKey(req.body.password)]);
+  if (!p) { gate.hit(key); fail(400, "That password isn't right. You can set a new one on your NTProxy page.", 'wrong'); }
+  gate.clear(key); trust(req, res);
+  await signIn(res, 'professor', p.id, 'projector');
+  return { name: p.name };
+}));
+module.exports = r;

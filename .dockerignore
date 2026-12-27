@@ -1,0 +1,9 @@
+# Only what is named here can enter the image, so settings, lists and practice tools never do.
+*
+!package.json
+!package-lock.json
+!server.js
+!schema.sql
+!lib
+!routes
+!public

@@ -1,0 +1,272 @@
+const { q, one, tx } = require('../lib/db');
+const { h, fail, text, uuid, id } = require('../lib/http');
+const { need, projectorKey, lock, unlock } = require('../lib/auth');
+const { readClassList, write, ROLL, clean } = require('../lib/csv');
+const { ahead } = require('../lib/qr');
+const { reset } = require('../lib/passkeys');
+const S = require('../lib/sessions'), { counted } = S;
+const { dayTime, date } = require('../lib/time');
+const r = require('express').Router();
+const prof = need('professor', 'admin'), screen = need('professor', 'admin', 'projector');
+const MAX = 1000;
+
+/* Class lists */
+// Only students on the college list can join a classroom, because only they can sign in and scan.
+const BATCH = `concat_ws(', ', NULLIF(concat_ws(' ', program, branch, specialization), ''), admission_year::text) AS batch`;
+async function match(students) {
+  const known = new Map((await q(`SELECT roll, name, ${BATCH} FROM students WHERE active AND roll = ANY($1)`, [students.map(s => s.roll)])).map(s => [s.roll, s]));
+  return { students: students.filter(s => known.has(s.roll)).map(s => known.get(s.roll)), unknown: students.filter(s => !known.has(s.roll)) };
+}
+function rolls(v) {
+  if (!Array.isArray(v) || v.length > MAX) fail(400, `A classroom can hold up to ${MAX} students.`);
+  return [...new Set(v.map(x => { const roll = clean(typeof x === 'string' ? x : x?.roll); if (!ROLL.test(roll)) fail(400, `${roll.slice(0, 30) || 'A blank row'} is not a full roll number.`); return roll; }))].map(roll => ({ roll }));
+}
+r.post('/class-list/check', prof, h(async req => {
+  const got = readClassList(req.body.csv);
+  if (got.error) fail(400, got.error, 'file');
+  if (got.students.length > MAX) fail(400, `This file has ${got.students.length} students. A classroom can hold up to ${MAX}.`, 'file');
+  return { ...(await match(got.students)), problems: got.problems };
+}));
+r.get('/college-list', prof, h(() => q(`SELECT roll, name, ${BATCH} FROM students WHERE active ORDER BY roll`)));
+const fill = (run, room, students) => run('INSERT INTO roster (classroom_id, roll, name) SELECT $1, * FROM unnest($2::text[], $3::text[]) ON CONFLICT (classroom_id, roll) DO UPDATE SET name = excluded.name', [room, students.map(s => s.roll), students.map(s => s.name)]);
+
+r.get('/classrooms', screen, h(req => q(`SELECT c.id, c.name, (SELECT count(*)::int FROM roster WHERE classroom_id = c.id) AS students,
+  (SELECT id FROM sessions WHERE classroom_id = c.id AND ended_at IS NULL) AS live, (SELECT max(started_at) FROM sessions WHERE classroom_id = c.id) AS last
+  FROM classrooms c WHERE c.professor_id = $1 AND c.archived_at IS NULL ORDER BY c.name`, [req.user.role === 'admin' ? 0 : req.user.id])));
+// Every session of every classroom, for the home page.
+r.get('/sessions', need('professor'), h(req => q(`SELECT s.id, s.name, s.started_at, s.ended_at, ${S.state}, c.id AS classroom, c.name AS class, count(a.roll)::int AS total, count(a.roll) FILTER (WHERE a.present)::int AS present
+  FROM sessions s JOIN classrooms c ON c.id = s.classroom_id LEFT JOIN attendance a ON a.session_id = s.id WHERE c.professor_id = $1 AND c.archived_at IS NULL GROUP BY s.id, c.id ORDER BY s.started_at DESC`, [req.user.id])));
+r.post('/classrooms', need('professor'), h(async req => {
+  const name = text(req.body.name, 80, 'The classroom name'), { students } = await match(rolls(req.body.students || []));
+  return tx(async run => {
+    const [c] = await run('INSERT INTO classrooms (professor_id, name) VALUES ($1,$2) RETURNING id, name', [req.user.id, name]);
+    await fill(run, c.id, students);
+    return c;
+  });
+}));
+r.get('/classrooms/:id', prof, h(async req => {
+  const c = await S.classroom(req.user, id(req.params.id));
+  const [students, sessions] = await Promise.all([
+    q(`SELECT r.roll, r.name, (x.id IS NOT NULL) AS joined, COALESCE(t.held, 0) AS held, COALESCE(t.present, 0) AS present FROM roster r
+      LEFT JOIN (SELECT s.roll, k.id FROM students s JOIN passkeys k ON k.student_id = s.id) x ON x.roll = r.roll
+      LEFT JOIN (SELECT a.roll, count(*)::int AS held, count(*) FILTER (WHERE a.present)::int AS present FROM attendance a JOIN sessions s ON s.id = a.session_id
+        WHERE s.classroom_id = $1 AND ${counted} GROUP BY a.roll) t ON t.roll = r.roll
+      WHERE r.classroom_id = $1 ORDER BY r.roll`, [c.id]),
+    q(`SELECT s.id, s.name, s.started_at, s.ended_at, ${S.state}, count(a.roll)::int AS total, count(a.roll) FILTER (WHERE a.present)::int AS present,
+        count(a.roll) FILTER (WHERE a.present AND a.source <> 'scan')::int AS by_hand
+      FROM sessions s LEFT JOIN attendance a ON a.session_id = s.id WHERE s.classroom_id = $1 GROUP BY s.id ORDER BY s.started_at DESC`, [c.id])
+  ]);
+  return { id: c.id, name: c.name, professor: c.professor, archived: !!c.archived_at, students, sessions };
+}));
+// One student's record in this classroom.
+r.get('/classrooms/:id/students/:roll', prof, h(async req => {
+  const c = await S.classroom(req.user, id(req.params.id)), roll = clean(req.params.roll);
+  const s = await one(`SELECT r.roll, r.name, st.email, (k.id IS NOT NULL) AS joined FROM roster r LEFT JOIN students st ON st.roll = r.roll LEFT JOIN passkeys k ON k.student_id = st.id WHERE r.classroom_id = $1 AND r.roll = $2`, [c.id, roll]);
+  if (!s) fail(404, 'This student is not in this classroom.');
+  return { ...s, sessions: await q(`SELECT s.id, s.name, s.started_at, a.present, a.source, a.marked_at FROM attendance a JOIN sessions s ON s.id = a.session_id WHERE a.roll = $2 AND s.classroom_id = $1 AND ${counted} ORDER BY s.started_at DESC`, [c.id, roll]) };
+}));
+r.patch('/classrooms/:id', prof, h(async req => {
+  const c = await S.classroom(req.user, id(req.params.id));
+  await q('UPDATE classrooms SET name = $2 WHERE id = $1', [c.id, text(req.body.name, 80, 'The classroom name')]);
+  return { ok: true };
+}));
+// A new upload replaces the list. Lectures already held keep the list they had.
+r.put('/classrooms/:id/students', prof, h(async req => {
+  const c = await S.classroom(req.user, id(req.params.id)), { students } = await match(rolls(req.body.students));
+  if (!students.length) fail(400, 'The new list has no students from the college list.');
+  return tx(async run => {
+    const was = new Set((await run('SELECT roll FROM roster WHERE classroom_id = $1', [c.id])).map(s => s.roll));
+    const removed = (await run('DELETE FROM roster WHERE classroom_id = $1 AND NOT roll = ANY($2) RETURNING roll', [c.id, students.map(s => s.roll)])).length;
+    await join(run, c.id, students);
+    return { added: students.filter(s => !was.has(s.roll)).length, removed };
+  });
+}));
+// Also joins the lecture going on now, if there is one.
+async function join(run, room, students) {
+  await fill(run, room, students);
+  await run('INSERT INTO attendance (session_id, roll, name) SELECT s.id, x.* FROM sessions s, unnest($2::text[], $3::text[]) x WHERE s.classroom_id = $1 AND s.ended_at IS NULL ON CONFLICT DO NOTHING', [room, students.map(s => s.roll), students.map(s => s.name)]);
+}
+r.post('/classrooms/:id/students', prof, h(async req => {
+  const c = await S.classroom(req.user, id(req.params.id)), { students, unknown } = await match(rolls(req.body.rolls));
+  if (!students.length) fail(400, 'None of these students are on the college list. Ask an admin to add them first.');
+  return tx(async run => {
+    const was = new Set((await run('SELECT roll FROM roster WHERE classroom_id = $1', [c.id])).map(s => s.roll)), fresh = students.filter(s => !was.has(s.roll));
+    if (was.size + fresh.length > MAX) fail(400, `A classroom can hold up to ${MAX} students.`);
+    await join(run, c.id, fresh);
+    return { added: fresh.length, unknown: unknown.map(s => s.roll) };
+  });
+}));
+r.post('/classrooms/:id/students/remove', prof, h(async req => {
+  const c = await S.classroom(req.user, id(req.params.id));
+  return { removed: (await q('DELETE FROM roster WHERE classroom_id = $1 AND roll = ANY($2) RETURNING roll', [c.id, rolls(req.body.rolls).map(s => s.roll)])).length };
+}));
+r.delete('/classrooms/:id/students/:roll', prof, h(async req => {
+  const c = await S.classroom(req.user, id(req.params.id));
+  await q('DELETE FROM roster WHERE classroom_id = $1 AND roll = $2', [c.id, clean(req.params.roll)]);
+  return { ok: true };
+}));
+// Only for students on this professor's own list. Every reset is kept where admins see it.
+r.post('/classrooms/:id/students/:roll/reset-passkey', need('professor'), h(async req => {
+  const c = await S.classroom(req.user, id(req.params.id));
+  return tx(async run => {
+    const [s] = await run(`SELECT s.id FROM students s JOIN roster r ON r.roll = s.roll AND r.classroom_id = $1 JOIN passkeys k ON k.student_id = s.id WHERE s.roll = $2 FOR UPDATE OF s`, [c.id, clean(req.params.roll)]);
+    if (!s) fail(404, 'This student has no passkey to reset.');
+    await reset(run, s.id, { professor: req.user.id });
+    return { ok: true };
+  });
+}));
+// Never destroys attendance: a classroom that has lectures is put away instead.
+r.delete('/classrooms/:id', prof, h(async req => {
+  const c = await S.classroom(req.user, id(req.params.id));
+  if (await one('SELECT id FROM sessions WHERE classroom_id = $1 AND ended_at IS NULL', [c.id])) fail(409, 'End the session that is running first.');
+  const gone = await one('DELETE FROM classrooms WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM sessions WHERE classroom_id = $1) RETURNING id', [c.id]);
+  if (!gone) await q('UPDATE classrooms SET archived_at = now() WHERE id = $1', [c.id]);
+  return { deleted: !!gone };
+}));
+r.post('/classrooms/:id/restore', prof, h(async req => { const c = await S.classroom(req.user, id(req.params.id)); await q('UPDATE classrooms SET archived_at = NULL WHERE id = $1', [c.id]); return { ok: true }; }));
+
+/* Lectures */
+r.post('/classrooms/:id/start', need('professor', 'projector'), h(async req => {
+  const c = await S.classroom(req.user, id(req.params.id));
+  if (c.archived_at) fail(409, 'Restore this classroom first.');
+  if (req.user.session_id) {
+    const cur = await one('SELECT classroom_id FROM sessions WHERE id = $1 AND ended_at IS NULL', [req.user.session_id]);
+    if (cur && cur.classroom_id !== c.id) fail(409, 'End the session on this screen first.');
+  }
+  const session = await S.start(c.id, req.arrivedAt);
+  if (req.user.kind !== 'projector') return { session };
+  // From here this projector can open only this lecture, for up to 5 hours.
+  await q(`UPDATE logins SET session_id = $2, expires_at = now() + interval '5 hours' WHERE token_hash = $1`, [req.user.token_hash, session]);
+  return { session };
+}));
+const marksOf = async s => (await q('SELECT roll, present, source FROM attendance WHERE session_id = $1 AND source IS NOT NULL ORDER BY marked_at DESC, roll', [s])).map(a => [a.roll, a.present ? 1 : 0, a.source[0]]);
+// Who made an entry in one of the two histories.
+const BYWHOM = `LEFT JOIN professors p ON l.source = 'professor' AND p.id = l.actor_id LEFT JOIN admins d ON l.source = 'admin' AND d.id = l.actor_id`;
+const turns = s => q(`SELECT l.counts, l.source, l.reason, l.at, COALESCE(p.name, d.name) AS by FROM session_log l ${BYWHOM} WHERE l.session_id = $1 ORDER BY l.id DESC`, [s]);
+r.get('/sessions/:id', screen, h(async req => {
+  const s = await S.open(req.user, uuid(req.params.id));
+  return { id: s.id, name: s.name, class: s.class_name, classroom: s.classroom_id, professor: s.professor, started_at: s.started_at, ended_at: s.ended_at, now: Date.now(),
+    counts: s.counts, decided: s.counts === null ? null : (await turns(s.id))[0], students: await q('SELECT roll, name FROM attendance WHERE session_id = $1 ORDER BY roll', [s.id]), marks: await marksOf(s.id) };
+}));
+// An admin's change to attendance always carries a reason.
+const because = req => { if (req.user.role !== 'admin') return null; const x = text(req.body.reason, 200, 'The reason'); return x.length < 3 ? fail(400, 'Write a short reason. The professor will see it.') : x; };
+// Takes a whole session out of everyone's attendance, or puts it back. Nothing is deleted.
+r.post('/sessions/:id/counts', prof, h(async req => {
+  const s = await S.open(req.user, uuid(req.params.id)), on = req.body.counts, reason = because(req);
+  if (typeof on !== 'boolean') fail(400, 'Choose whether this session counts.');
+  if (!s.ended_at) fail(409, 'End this session first.');
+  return tx(async run => {
+    const here = 'EXISTS (SELECT 1 FROM attendance WHERE session_id = $1 AND present)';
+    // Put back, it follows the normal rule again. With nobody present it counts only because someone said so.
+    const [changed] = await run(`UPDATE sessions SET counts = CASE WHEN NOT $2::boolean THEN false WHEN ${here} THEN null ELSE true END WHERE id = $1 AND coalesce(counts, ${here}) <> $2 RETURNING id`, [s.id, on]);
+    if (changed) await run('INSERT INTO session_log (session_id, counts, source, actor_id, reason) VALUES ($1,$2,$3,$4,$5)', [s.id, on, req.user.role, req.user.id, reason]);
+    return { ok: true };
+  });
+}));
+// Asked for about once a second while the lecture runs. It always sends the
+// whole picture, so a missed reply can never leave the count wrong.
+r.get('/sessions/:id/live', screen, h(async req => {
+  const s = await S.open(req.user, uuid(req.params.id)), now = Date.now(), open = !s.ended_at && now < +s.qr_closes_at;
+  return { ended: !!s.ended_at, name: s.name, marks: await marksOf(s.id), size: (await one('SELECT count(*)::int AS n FROM attendance WHERE session_id = $1', [s.id])).n,
+    closes_in: open ? s.qr_closes_at - now : 0, codes: open ? ahead(s.id, now, Number(req.query.from) || 0) : [] };
+}));
+r.post('/sessions/:id/marks', screen, h(async req => {
+  const marks = req.body.marks;
+  if (!Array.isArray(marks) || !marks.length || marks.length > 500) fail(400, 'Send 1 to 500 marks.');
+  const s = await S.open(req.user, uuid(req.params.id));
+  for (const m of marks) { uuid(m?.id); if (m.undoes) uuid(m.undoes); if (typeof m.roll !== 'string' || typeof m.present !== 'boolean') fail(400, 'A mark is incomplete.'); }
+  const saved = await S.saveMarks(s.id, marks, { source: req.user.role, id: req.user.id, projector: req.user.kind === 'projector', reason: because(req) });
+  const found = new Set(saved.map(m => m.roll));
+  return { marks: await marksOf(s.id), missing: marks.filter(m => !found.has(m.roll)).map(m => m.roll) };
+}));
+const AFTER = '2 minutes'; // how long a classroom PC can still open another classroom
+r.post('/sessions/:id/extend', screen, h(async req => {
+  const s = await S.open(req.user, uuid(req.params.id));
+  if (s.ended_at) fail(409, 'This session has ended.');
+  await q(`UPDATE sessions SET qr_closes_at = greatest(qr_closes_at, now()) + interval '5 minutes' WHERE id = $1 AND ended_at IS NULL AND qr_closes_at < now() + interval '60 minutes'`, [s.id]);
+  return { ok: true };
+}));
+r.post('/sessions/:id/end', screen, h(async req => {
+  const s = await S.open(req.user, uuid(req.params.id));
+  await q('UPDATE sessions SET ended_at = $2 WHERE id = $1 AND ended_at IS NULL', [s.id, new Date(req.arrivedAt)]);
+  const t = await one('SELECT count(*)::int AS total, count(*) FILTER (WHERE present)::int AS present FROM attendance WHERE session_id = $1', [s.id]);
+  // Projectors lose this lecture now. The screen signs itself out, and this makes sure of it.
+  await q(`UPDATE logins SET session_id = NULL, expires_at = now() + interval '${AFTER}' WHERE kind = 'projector' AND session_id = $1`, [s.id]);
+  return t;
+}));
+r.patch('/sessions/:id', prof, h(async req => {
+  const s = await S.open(req.user, uuid(req.params.id));
+  await q('UPDATE sessions SET name = $2 WHERE id = $1', [s.id, String(req.body.name || '').trim() ? text(req.body.name, 80, 'The session name') : null]);
+  return { ok: true };
+}));
+// Only a lecture nobody was marked in, such as the wrong classroom opened.
+r.delete('/sessions/:id', screen, h(async req => {
+  const s = await S.open(req.user, uuid(req.params.id));
+  const gone = await one('DELETE FROM sessions WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM attendance_log WHERE session_id = $1) RETURNING id', [s.id]);
+  if (!gone) fail(409, "This session has attendance, so it can't be discarded.", 'has-marks');
+  if (req.user.kind === 'projector') await q(`UPDATE logins SET expires_at = now() + interval '${AFTER}' WHERE token_hash = $1`, [req.user.token_hash]);
+  return { ok: true };
+}));
+r.get('/sessions/:id/history', prof, h(async req => {
+  const s = await S.open(req.user, uuid(req.params.id));
+  const marks = await q(`SELECT l.roll, a.name, l.present, l.source, l.on_projector, l.reason, l.at, (l.undoes IS NOT NULL) AS undo, COALESCE(p.name, d.name) AS by FROM attendance_log l
+    JOIN attendance a ON a.session_id = l.session_id AND a.roll = l.roll ${BYWHOM} WHERE l.session_id = $1 ORDER BY l.seq DESC`, [s.id]);
+  // An entry without a roll number is about the whole session.
+  return [...await turns(s.id), ...marks].sort((a, b) => b.at - a.at);
+}));
+
+/* Spreadsheets */
+const BY = { scan: 'Scan', professor: 'Professor', admin: 'Admin' };
+const file = (res, name, table) => {
+  const safe = name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'attendance';
+  res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${safe.replace(/[^\x20-\x7e]/g, '_')}.csv"; filename*=UTF-8''${encodeURIComponent(safe)}.csv` }).send(write(table));
+};
+r.get('/sessions/:id/csv', prof, h(async (req, res) => {
+  const s = await S.open(req.user, uuid(req.params.id));
+  const rows = await q('SELECT * FROM attendance WHERE session_id = $1 ORDER BY roll', [s.id]);
+  file(res, `${s.class_name} ${date(s.started_at)}`, [['Roll number', 'Name', 'Status', 'Marked by', 'Time'], ...rows.map(a => [a.roll, a.name, a.present ? 'Present' : 'Absent', BY[a.source] || '', a.marked_at ? dayTime(a.marked_at) : ''])]);
+}));
+r.get('/classrooms/:id/csv', prof, h(async (req, res) => {
+  const c = await S.classroom(req.user, id(req.params.id));
+  const held = await q(`SELECT s.id, s.started_at FROM sessions s WHERE s.classroom_id = $1 AND ${counted} ORDER BY s.started_at`, [c.id]);
+  const marks = await q('SELECT a.session_id, a.roll, a.name, a.present FROM attendance a WHERE a.session_id = ANY($1)', [held.map(s => s.id)]);
+  const people = new Map((await q('SELECT roll, name FROM roster WHERE classroom_id = $1', [c.id])).map(p => [p.roll, { name: p.name, on: new Map() }]));
+  for (const m of marks) { if (!people.has(m.roll)) people.set(m.roll, { name: m.name, on: new Map() }); people.get(m.roll).on.set(m.session_id, m.present); }
+  file(res, c.name, [['Roll number', 'Name', ...held.map(s => dayTime(s.started_at)), 'Present', 'Sessions', 'Percent'],
+    ...[...people].sort(([a], [b]) => (a < b ? -1 : 1)).map(([roll, p]) => {
+      const n = [...p.on.values()].filter(Boolean).length;
+      // Blank means the student wasn't on the list that day.
+      return [roll, p.name, ...held.map(s => (p.on.has(s.id) ? (p.on.get(s.id) ? 'P' : 'A') : '')), n, p.on.size, p.on.size ? Math.round(1000 * n / p.on.size) / 10 : ''];
+    })]);
+}));
+
+/* Projector password: chosen by the professor, never set for them */
+const COMMON = /^(password|passcode|projector|professor|attendance|ntproxy|iiit|surat|iiitsurat|welcome|admin|qwerty|abcd?|teacher|college)+[\d@!#]*$/;
+function weak(p, who) {
+  if (p.length < 8) return 'Use at least 8 characters.';
+  if (p.length > 64) return 'Use 64 characters or fewer.';
+  // Ignoring digits and symbols, it must not just be their own name or email.
+  const word = p.replace(/[^\p{L}]/gu, ''), own = (who.name + ' ' + who.email.split('@')[0]).toLowerCase().split(/[^\p{L}]+/u).filter(x => x.length > 2);
+  if (word && (own.includes(word) || own.join('').includes(word))) return "Don't use your own name. Students would guess it first.";
+  if (COMMON.test(p) || /^(.)\1+$/.test(p) || '01234567890123456789 98765432109876543210'.includes(p)) return 'That is too easy to guess. Choose another.';
+}
+// Only the professor's own sign-in can read it. A projector sign-in never can.
+r.get('/projector-password', need('professor'), h(async req => {
+  const me = await one('SELECT projector_key, projector_sealed FROM professors WHERE id = $1', [req.user.id]);
+  return { set: !!me.projector_key, password: unlock(me.projector_sealed, req.user.id),
+    screens: await q(`SELECT l.created_at, c.name AS class FROM logins l LEFT JOIN sessions s ON s.id = l.session_id LEFT JOIN classrooms c ON c.id = s.classroom_id
+      WHERE l.kind = 'projector' AND l.role = 'professor' AND l.user_id = $1 AND l.expires_at > now() ORDER BY l.created_at DESC`, [req.user.id]) };
+}));
+const signOutScreens = who => q(`DELETE FROM logins WHERE kind = 'projector' AND role = 'professor' AND user_id = $1 AND expires_at > now() RETURNING token_hash`, [who]);
+r.post('/projector-password', need('professor'), h(async req => {
+  const typed = String(req.body.password || '').trim(), p = typed.toLowerCase(), bad = weak(p, req.user), key = projectorKey(p);
+  if (bad) fail(400, bad, 'weak');
+  const was = (await one('SELECT projector_key FROM professors WHERE id = $1', [req.user.id])).projector_key;
+  try { await q('UPDATE professors SET projector_key = $2, projector_sealed = $3 WHERE id = $1', [req.user.id, key, lock(typed, req.user.id)]); }
+  // Another professor uses it. Saying so would give their password away.
+  catch (e) { if (e.code === '23505') fail(400, 'That is too easy to guess. Choose another.', 'weak'); throw e; }
+  // Someone who learned the old password must not stay signed in with it.
+  return { signed_out: was && was !== key ? (await signOutScreens(req.user.id)).length : 0 };
+}));
+r.post('/projector-signout', need('professor'), h(async req => ({ signed_out: (await signOutScreens(req.user.id)).length })));
+module.exports = r;

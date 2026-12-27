@@ -1,0 +1,115 @@
+// Shared by every page: theme, server calls, small building blocks.
+const NT = (() => {
+  const root = document.documentElement;
+  const saved = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { return null; } };
+  const theme = t => { root.dataset.theme = t; document.querySelectorAll('[data-theme-switch]').forEach(b => { b.innerHTML = icon(t === 'dark' ? 'sun' : 'moon'); b.setAttribute('aria-label', t === 'dark' ? 'Switch to light' : 'Switch to dark'); }); };
+  const P = { camera: '<path d="M4 8h3.500L9 5.500h6L16.500 8H20a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.500"/>', link: '<path d="M10 14a4.500 4.500 0 0 0 6.400 0l3-3a4.500 4.500 0 0 0-6.400-6.400L11.500 6M14 10a4.500 4.500 0 0 0-6.400 0l-3 3a4.500 4.500 0 0 0 6.400 6.400L12.500 18"/>', star: '<path d="m12 3.300 2.600 5.600 6.100.700-4.500 4.200 1.200 6L12 16.800l-5.400 3 1.200-6-4.500-4.200 6.100-.700z"/>', sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>', moon: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/>', right: '<path d="M5 12h14M13 6l6 6-6 6"/>', search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>', plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', down: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>', people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.5-4 3-6 6.500-6s6 2 6.500 6M16 5a3.500 3.500 0 0 1 0 6.500M18 14.500c2 .8 3.200 2.700 3.500 5.500"/>', x: '<path d="m6 6 12 12M18 6 6 18"/>', box: '<path d="M3 4h18v4H3zM4.500 8v11a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1V8M10 12h4"/>', check: '<path d="m5 12.500 4.500 4.500L19 7.500"/>', dots: '<circle cx="5" cy="12" r="1.200"/><circle cx="12" cy="12" r="1.200"/><circle cx="19" cy="12" r="1.200"/>', finger: '<!-- Lucide, ISC licence --><path stroke-width="1.6" d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4M14 13.12c0 2.38 0 6.38-1 8.88M17.29 21.02c.12-.6.43-2.3.5-3.02M2 12a10 10 0 0 1 18-6M2 16h.01M21.8 16c.2-2 .131-5.354 0-6M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2M8.65 22c.21-.66.45-1.32.57-2M9 6.8a6 6 0 0 1 9 5.2v2"/>', full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>', menu: '<path d="M4 7h16M4 12h16M4 17h16"/>', left: '<path d="m14 6-6 6 6 6"/>', out: '<path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 8l-4 4 4 4M6 12h10"/>', screen: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>', home: '<path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/>', clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.500V12l3 2"/>', key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 8-8M16 7l3 3"/>', shield: '<path d="M12 3 5 6v5c0 4.500 2.900 8 7 10 4.100-2 7-5.500 7-10V6z"/>', edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>', cap: '<path d="m2 9 10-5 10 5-10 5zM6 11.500V16c2 2.500 10 2.500 12 0v-4.500"/>', scan: '<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M7 12h10"/>', chart: '<path d="M5 20v-7M12 20V5M19 20v-10"/>', me: '<circle cx="12" cy="8" r="4"/><path d="M4.500 20c.7-4 3.500-6 7.500-6s6.800 2 7.500 6"/>', eye: '<path d="M2.500 12C5 7.500 8.200 5.500 12 5.500s7 2 9.500 6.500c-2.500 4.500-5.700 6.500-9.500 6.500S5 16.500 2.500 12z"/><circle cx="12" cy="12" r="2.800"/>' };
+  const icon = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>`;
+
+  class ApiError extends Error { constructor(status, body) { super(body.error || 'Something went wrong. Please try again.'); this.status = status; this.code = body.code; this.body = body; } }
+  let screen = false; // true on a classroom PC, which has its own sign-in
+  async function api(path, { method, body, timeout = 15000 } = {}) {
+    const stop = new AbortController(), t = setTimeout(() => stop.abort(), timeout);
+    try {
+      const r = await fetch('/api' + path, { method: method || (body ? 'POST' : 'GET'), signal: stop.signal, headers: { ...(body || (method && method !== 'GET') ? { 'Content-Type': 'application/json' } : {}), ...(screen ? { 'X-NT-Screen': 'projector' } : {}) }, body: body ? JSON.stringify(body) : method && method !== 'GET' ? '{}' : undefined });
+      const data = await r.json().catch(() => null);
+      if (!r.ok) { if (data?.code === 'phone' && typeof Help !== 'undefined' && Help.desktop) data.error = 'Turn off Desktop site in your browser menu, then open NTProxy again.'; throw new ApiError(r.status, data || {}); }
+      if (data === null) throw new Error('Not an answer from NTProxy, perhaps a Wi-Fi sign-in page.');
+      return data;
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
+      throw Object.assign(new Error("Can't connect. Check the internet and try again."), { offline: true });
+    } finally { clearTimeout(t); }
+  }
+  const name = () => { const s = document.createElement('span'), b = document.createElement('span'); s.className = 'name'; b.className = 'nt'; b.textContent = 'NT'; s.append(b, 'Proxy'); return s; };
+  // el('p.mut', 'text') or el('button.btn', { onclick }, child, child). Text is always plain text.
+  function el(what, ...rest) {
+    const [tag, ...cls] = what.split('.'), n = document.createElement(tag || 'div');
+    if (cls.length) n.className = cls.join(' ');
+    for (const x of rest.flat()) {
+      if (x == null || x === false) continue;
+      if (x.nodeType) n.append(x);
+      else if (typeof x === 'object') for (const [k, v] of Object.entries(x)) { if (v == null || v === false) continue; if (k === 'svg') n.insertAdjacentHTML('beforeend', icon(v)); else if (k.startsWith('on')) n[k] = v; else n.setAttribute(k, v === true ? '' : v); }
+      // The name always carries its blue NT.
+      else if (tag !== 'option' && /NTProxy/.test(x)) String(x).split(/(NTProxy)/).forEach(p => n.append(p === 'NTProxy' ? name() : p));
+      else n.append(String(x));
+    }
+    return n;
+  }
+  let tt;
+  // toast('Saved') or toast('Marked absent', { text: 'Undo', run }).
+  function toast(msg, act) {
+    document.getElementById('toast')?.remove(); const t = el('div', { id: 'toast', role: 'status' }, el('span', msg), act && el('button', { type: 'button', onclick: () => { t.remove(); act.run(); } }, act.text));
+    (document.querySelector('dialog[open]') || document.body).append(t); clearTimeout(tt); tt = setTimeout(() => { t.classList.add('bye'); setTimeout(() => t.remove(), 200); }, act ? 7000 : 3500);
+  }
+  const spin = b => { b.classList.add('busy'); b.disabled = true; return () => { b.classList.remove('busy'); b.disabled = false; }; };
+  // A question with its own buttons. Resolves to the value of the one pressed, or null.
+  // Enter in a field presses the last button. A click outside or Esc cancels.
+  function ask(title, content, buttons, cls) {
+    return new Promise(done => {
+      const press = async (b, btn) => { if (btn.classList.contains('busy')) return;
+        if (b.run) { const free = spin(btn), er = d.querySelector('.err'); if (er) er.textContent = ''; try { const v = await b.run(); if (v === false) return; d.result = v ?? b.value; } catch (x) { if (er) er.textContent = x.message; else toast(x.message); return; } finally { free(); } } else d.result = b.value;
+        shut();
+      };
+      const acts = buttons.map((b, i) => el('button.btn' + (b.kind ? '.' + b.kind : ''), i === buttons.length - 1 ? { type: 'submit' } : { type: 'button', onclick: e => press(b, e.currentTarget) }, b.text));
+      const d = el('dialog' + (cls ? '.' + cls : ''), { 'aria-label': title }, el('form', { novalidate: true, onsubmit: e => { e.preventDefault(); const l = acts[acts.length - 1]; if (!l.disabled) press(buttons[buttons.length - 1], l); } }, el('h2', title), typeof content === 'string' ? el('p.mut', { style: 'margin-top:.6rem' }, content) : content, el('div.acts', acts)));
+      const shut = () => { d.classList.add('bye'); setTimeout(() => d.close(), matchMedia('(prefers-reduced-motion:reduce)').matches ? 0 : document.body.classList.contains('app') ? 230 : 130); };
+      let down; d.onmousedown = e => { down = e.target === d; }; d.onclick = e => { if (down && e.target === d) shut(); };
+      d.oncancel = e => { e.preventDefault(); shut(); };
+      d.onclose = () => { d.remove(); done(d.result ?? null); };
+      d.shut = shut; document.body.append(d); d.showModal();
+    });
+  }
+  // A small menu under a button. items: { text, svg, kind, run }
+  function menu(btn, items) {
+    if (document.querySelector('.menu')) return document.querySelector('.menu').off();
+    const m = el('div.menu', { role: 'menu' }, items.filter(Boolean).map(i => el('button' + (i.kind ? '.' + i.kind : ''), { type: 'button', role: 'menuitem', onclick: () => { m.off(); i.run(); } }, i.svg && { svg: i.svg }, i.text)));
+    const out = e => { if (!m.contains(e.target) && !btn.contains(e.target)) m.off(); };
+    const key = e => { const l = [...m.children], at = l.indexOf(document.activeElement); if (e.key === 'Escape') { m.off(); btn.focus(); } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); l[(at + (e.key === 'ArrowDown' ? 1 : -1) + l.length) % l.length].focus(); } };
+    m.off = () => { m.remove(); btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', out); document.removeEventListener('keydown', key); removeEventListener('hashchange', m.off); removeEventListener('resize', m.off); };
+    document.body.append(m); btn.setAttribute('aria-expanded', 'true');
+    const r = btn.getBoundingClientRect(), up = r.bottom + m.offsetHeight + 12 > innerHeight;
+    m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + 'px'; m.style.top = Math.max(8, up ? r.top - m.offsetHeight - 6 : r.bottom + 6) + scrollY + 'px';
+    document.addEventListener('pointerdown', out); document.addEventListener('keydown', key); addEventListener('hashchange', m.off); addEventListener('resize', m.off); m.firstChild.focus();
+  }
+  // Grey shapes, only when an answer takes long enough to notice.
+  function loading(box, rows = 7) { const t = setTimeout(() => box.replaceChildren(el('div.skel', { 'aria-label': 'Loading' }, el('i.t'), Array.from({ length: rows }, () => el('i')))), 160); return () => clearTimeout(t); }
+  const initials = n => String(n).replace(/^(prof|dr|mr|ms|mrs)\.?\s+/i, '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
+  // A searchable, sortable table. cols: { h, v: row => cell, s: row => sort value, r: right-aligned, c: class }
+  // pick: { set, key, change } adds checkboxes; Shift selects a run.
+  function table({ rows, cols, find, open, pick, none = 'Nothing matches your search.', empty, place = 'Search', sort }) {
+    let by = sort?.[0] ?? -1, dir = sort?.[1] ?? 1, all = rows, keep = () => true, hits = [], last = -1;
+    const tb = el('tbody'), note = el('p.mut.note'), q = el('input', { type: 'search', placeholder: place, 'aria-label': place }), box = el('label.search', { svg: 'search' }, q);
+    const allBox = pick && el('input', { type: 'checkbox', 'aria-label': 'Select everyone shown', onchange: () => { hits.forEach(r => pick.set[allBox.checked ? 'add' : 'delete'](pick.key(r))); fill(); pick.change(); } });
+    const tick = (i, on, shift) => { const [a, b] = shift && last >= 0 ? [Math.min(last, i), Math.max(last, i)] : [i, i]; for (let j = a; j <= b; j++) pick.set[on ? 'add' : 'delete'](pick.key(hits[j])); last = i; mark(); pick.change(); };
+    const mark = () => { [...tb.children].forEach((tr, i) => { const on = pick.set.has(pick.key(hits[i])); tr.classList.toggle('on', on); tr.firstChild.firstChild.checked = on; }); const n = hits.filter(r => pick.set.has(pick.key(r))).length; allBox.checked = n > 0 && n === hits.length; allBox.indeterminate = n > 0 && n < hits.length; };
+    const heads = cols.map((c, i) => el('th' + (c.r ? '.r' : '') + (c.c ? '.' + c.c : ''), { scope: 'col' }, c.s ? el('button', { type: 'button', onclick: () => { dir = by === i ? -dir : c.r ? -1 : 1; by = i; fill(); } }, c.h) : c.h));
+    function fill() {
+      const k = q.value.trim().toLowerCase(); let hit = all.filter(r => keep(r) && find(r).toLowerCase().includes(k));
+      if (by >= 0) { const f = cols[by].s; hit = [...hit].sort((a, b) => { const x = f(a), y = f(b); return (x == null) - (y == null) || (typeof x === 'number' ? x - y : String(x).localeCompare(String(y), 'en', { numeric: true })) * dir; }); }
+      hits = hit; last = -1;
+      heads.forEach((h, i) => (cols[i].s ? h.setAttribute('aria-sort', i === by ? (dir > 0 ? 'ascending' : 'descending') : 'none') : 0));
+      note.textContent = hit.length > 300 ? `Showing 300 of ${hit.length}. Search to narrow it down.` : hit.length ? '' : all.length ? none : '';
+      tb.replaceChildren(...hit.slice(0, 300).map(r => el('tr' + (open || pick ? '.go' : ''), pick ? { onclick: e => { const i = hits.indexOf(r), box = e.target.closest('input'); if (e.shiftKey) getSelection().removeAllRanges(); tick(i, box ? box.checked : !pick.set.has(pick.key(r)), e.shiftKey); } } : open ? { onclick: e => e.target.closest('button,a') || open(r) } : {}, pick && el('td.tick', el('input', { type: 'checkbox', 'aria-label': 'Select ' + pick.key(r) })), cols.map((c, i) => { const x = c.v(r), k = (c.r ? '.r' : '') + (c.c ? '.' + c.c : ''); return i ? el('td' + k, { 'data-h': !/^(Name|Status|Email)?$/.test(c.h) && c.h }, x ?? '') : el('th' + k, { scope: 'row' }, open && !pick ? el('button', { type: 'button', onclick: () => open(r) }, x) : x); }))));
+      if (pick) mark();
+    }
+    q.oninput = fill; fill();
+    return { search: box, set: r => { all = r; fill(); }, filter: f => { keep = f; fill(); }, shown: () => hits, redraw: fill, body: rows.length || !empty ? [el('div.scroll' + (pick ? '' : '.cards'), el('table', el('thead', el('tr', pick && el('th.tick', allBox), heads)), tb)), note] : [empty] };
+  }
+  const nothing = (svg, head, say, ...more) => el('div.empty', el('span.badge', { svg }), el('h2', head), el('p', say), ...more);
+  // Counts up or down to a number, so a change is noticed.
+  function count(n, to) {
+    if (n.goal === to) return; const from = n.goal ?? to; n.goal = to; cancelAnimationFrame(n.raf);
+    if (from === to || matchMedia('(prefers-reduced-motion:reduce)').matches || document.hidden) { n.textContent = to; return; }
+    const t0 = performance.now(), go = t => { const p = Math.min(1, (t - t0) / 350); n.textContent = Math.round(from + (to - from) * (1 - (1 - p) ** 3)); if (p < 1) n.raf = requestAnimationFrame(go); }; n.raf = requestAnimationFrame(go);
+  }
+  const when = (d, o) => new Date(d).toLocaleString('en-IN', o || { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+
+  // Follows the phone or computer until someone chooses here. The classroom screen starts light, which reads best on a projector.
+  const dark = matchMedia('(prefers-color-scheme: dark)'), own = () => (dark.matches && !root.classList.contains('screen') ? 'dark' : 'light');
+  theme(saved('nt-theme') || own()); dark.addEventListener?.('change', () => { if (!saved('nt-theme')) theme(own()); });
+  document.addEventListener('DOMContentLoaded', () => theme(root.dataset.theme));
+  document.addEventListener('click', e => { if (e.target.closest('[data-theme-switch]')) flip(); });
+  const flip = () => { const t = root.dataset.theme === 'dark' ? 'light' : 'dark'; saved('nt-theme', t); theme(t); };
+  return { api, el, icon, toast, ask, menu, flip, spin, loading, initials, table, nothing, count, when, saved, useScreen: v => { screen = v; }, $: s => document.querySelector(s) };
+})();

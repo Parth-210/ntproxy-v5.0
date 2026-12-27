@@ -1,0 +1,50 @@
+/* One rem is 1/100 of a 16:9 screen, so it looks the same on any projector. */
+html.screen{font-size:max(8px,min(1vw,1.7778vh))}
+body{overflow:hidden}
+.screen .lock h1{font-size:3.75rem}.screen .lock .sub{font-size:1.6rem}.screen .lock main{max-width:34rem}
+.screen .field{font-size:1.9rem;min-height:5.4rem;border-radius:1.5rem;padding:.6rem 1.8rem}.screen .code{font-size:4.1rem;min-height:7.5rem;border-radius:1.8rem}.screen .code.pw{font-size:2.6rem;min-height:6rem;letter-spacing:.08em;text-indent:0}.screen .otp{grid-template-columns:repeat(4,6rem);gap:1.1rem}.screen .otp i{height:6.8rem;border-radius:1.6rem;font-size:3.2rem}.screen .otp:focus-within .on:empty:after{height:3rem;width:3px}.screen .lock .btn{font-size:1.5rem;min-height:4.5rem}.screen .link{font-size:1.3rem}.screen .err{font-size:1.4rem}
+.logo{width:7.25rem;height:7.25rem}
+.bar{height:3.25rem;padding:0 .9rem 0 1.4rem;display:flex;align-items:center;gap:1.4rem;background:var(--panel);box-shadow:0 1px 0 var(--line);font-size:1.25rem}
+.bar img{width:1.9rem;height:1.9rem;margin-right:-.7rem}.grow{flex:1}#save.wait{color:var(--no-ink);font-weight:600}
+#p-choose{height:100vh;display:flex;flex-direction:column}#p-choose h1{font-size:3.75rem;text-align:center;margin:3.2rem 0 2.6rem}
+#rooms{flex:1;overflow:auto;padding:.3rem 7.5rem 3rem;display:grid;grid-template-columns:repeat(auto-fit,minmax(32rem,41rem));justify-content:center;align-content:start;gap:1.25rem;grid-auto-rows:minmax(9rem,14rem)}
+.room{display:flex;align-items:center;justify-content:space-between;text-align:left;padding:0 2.5rem;border-radius:1.9rem}
+.room b{display:block;font-size:2.6rem;letter-spacing:-.025em;line-height:1.14}.room .mut{font-size:1.5rem}.room .go{width:4rem;height:4rem;border-radius:9rem;background:var(--bt);color:var(--on);display:flex;align-items:center;justify-content:center;flex:none}.room .go svg{width:2.1rem}
+/* The QR takes the whole height. Its column is white to the edges, so nothing sits near the code. */
+#p-live{height:100vh;display:grid;grid-template:auto minmax(0,1fr)/auto minmax(0,1fr)}
+#qr-box{grid-row:1/3;position:relative;z-index:1;width:min(100vh,62vw);background:#fff;display:flex;align-items:center}#qr-box>div{position:relative;width:100%;aspect-ratio:1}
+#qr{width:100%;height:100%;display:block;image-rendering:pixelated}
+#p-live .bar{min-width:0;gap:1.1rem}#l-class{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#clock,#save,#l-prof{white-space:nowrap}#l-prof{display:none}
+#qr-msg{position:absolute;inset:0;background:#fff;color:#10191f;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.6rem;font-size:2.4rem;font-weight:700;text-align:center;padding:3rem}
+#qr-msg .btn{font-size:1.4rem;min-height:4rem}
+.side{min-width:0;min-height:0;display:flex;flex-direction:column;gap:.9rem;padding:.9rem}.side>.panel{border-radius:1.6rem}
+.count{flex:none;padding:1.3rem 1.5rem 1.1rem}.count .top{display:flex;justify-content:space-between;align-items:flex-start}.count .btn{font-size:1.25rem;min-height:3rem}
+.big{display:flex;align-items:flex-end;gap:1rem;font-size:1.9rem;line-height:1}.big strong{font-size:7.4rem;line-height:.76;letter-spacing:-.055em}
+.count .meter{height:.7rem;border-radius:9rem;background:var(--btn);overflow:hidden;margin:1.3rem 0 1rem}.meter i{display:block;height:100%;width:0;background:#12a56f;border-radius:9rem;transition:width .35s}
+.count .how{font-size:2.3rem;font-weight:700;letter-spacing:-.025em;line-height:1.2}.count .left{display:flex;justify-content:space-between;align-items:center;font-size:2.3rem;font-weight:600;letter-spacing:-.02em;min-height:3.2rem}.count .left.soon span{color:var(--no-ink)}
+.spot{flex:none;padding:0 .9rem;display:flex;flex-direction:column;overflow:hidden}
+.scans{flex:1;min-height:0;padding:1rem 0 0;display:flex;flex-direction:column;overflow:hidden}.scans h2{font-size:1.4rem;padding:0 1.5rem .5rem;flex:none}
+#feed{flex:1;min-height:0;overflow:auto;padding:0 1.5rem .8rem;display:grid;grid-template-columns:repeat(auto-fill,minmax(17rem,1fr));gap:0 1.8rem;align-content:start;font-size:1.3rem;outline-offset:-4px}
+#feed div{display:flex;align-items:baseline;gap:.8rem;min-width:0;line-height:2.4rem;border-bottom:1px solid var(--line)}#feed span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}#feed small{font-size:1.1rem}#feed p{grid-column:1/-1}
+#look{display:flex;align-items:center;gap:1rem;height:5rem;padding:0 .9rem;flex:none}#s-ic svg{width:2.1rem;height:2.1rem;color:var(--mut);display:block}
+#type{flex:1;min-width:0;height:4.6rem;border:0;outline:0;background:none;font-size:2.4rem;font-weight:600;caret-color:var(--ac)}#type::placeholder{color:var(--mut);font-weight:500;font-size:1.9rem}
+#out{height:10.5rem;display:flex;flex-direction:column}#pick{flex:none}#recent{flex:1;min-height:0;overflow:auto}#recent p{padding:.6rem .9rem;font-size:1.4rem;text-wrap:pretty}.asking #out{height:17rem}.asking #pick{height:100%;display:flex;flex-direction:column}#missing{font-size:1.25rem;min-height:3.2rem;padding:0 1.4rem}
+.pwbox{position:relative}.pwbox .field{padding-right:5rem;padding-left:5rem}.pwbox .icon{position:absolute;right:1.1rem;bottom:1.4rem;width:3.4rem;height:3.4rem}.pwbox .icon svg{width:1.9rem;height:1.9rem}
+#boot{position:fixed;left:50%;top:50%;width:4rem;height:4rem;margin:-2rem;border-radius:99rem;border:.45rem solid var(--btn);border-top-color:var(--bt);animation:s .9s linear infinite}
+.screen dialog.wide-d{width:min(84rem,94vw)}.miss{display:grid;grid-template-columns:repeat(auto-fill,minmax(24rem,1fr));gap:.5rem;max-height:56vh;overflow:auto;margin-top:1.4rem}.miss button{display:flex;gap:1rem;align-items:center;text-align:left;padding:.9rem 1.2rem;border-radius:1rem;background:var(--alt);min-width:0}.miss button:hover{background:var(--btn)}.miss b{flex:none}.miss span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}.miss .in{background:var(--ok);color:var(--ok-ink)}
+.bar .icon svg{width:1.6rem;height:1.6rem}.room{transition:box-shadow .15s,transform .12s}.room:not(:disabled):hover,.room:focus-visible{box-shadow:0 0 0 3px var(--bt),var(--shadow)}.room .live{color:var(--ok-ink);font-weight:600;display:inline-flex;gap:.7rem;align-items:center}
+.ln{width:100%;display:flex;align-items:center;gap:1rem;height:3.5rem;padding:0 .9rem;font-size:1.4rem;border-radius:1rem;text-align:left}.ln .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}.ln .mut{font-size:1.25rem}.ln .chip{font-size:1.1rem}
+.none{height:4.6rem;margin-bottom:.4rem;font-size:1.55rem}.hit{height:4.6rem;background:var(--bt);color:var(--on);margin-bottom:.4rem}.hit .nm,.opt .nm{font-size:1.7rem;font-weight:600;line-height:1.25}.hit small,.opt small{display:block;font-size:1.2rem;font-weight:400;opacity:.95}
+.opt{height:2.9rem}.opt .nm{display:flex;align-items:baseline;gap:.9rem;font-size:1.5rem}.opt[aria-selected=true]{background:var(--bt);color:var(--on)}
+.q{display:flex;justify-content:space-between;align-items:center;height:2.5rem;padding:0 .9rem;font-size:1.4rem;font-weight:600}.q span{font-size:1.2rem;font-weight:400;color:var(--mut)}
+.opts{flex:1;min-height:0;overflow:auto}
+#keys{display:flex;gap:1.5rem;color:var(--mut);border-top:1px solid var(--line);margin:0 -.9rem;padding:.8rem 1.6rem;font-size:1.2rem;flex:none}
+kbd{font:inherit;font-weight:600;background:var(--key);color:var(--ink);border-radius:.5rem;padding:.1rem .6rem;margin-right:.5rem;white-space:nowrap}#keys span{white-space:nowrap}
+@media (max-aspect-ratio:17/10){#type::placeholder{font-size:1.6rem}#missing{padding:0 1.1rem}#keys{gap:.5rem 1.1rem;font-size:1.15rem}}
+.done{width:7rem;height:7rem;border-radius:99rem;background:var(--ok);color:var(--ok-ink);display:inline-flex;align-items:center;justify-content:center}.done svg{width:3.6rem}
+.totals{display:flex;margin-top:2.4rem}.totals div{flex:1;padding:1.75rem 0}.totals div+div{border-left:1px solid var(--line)}.totals strong{display:block;font-size:5rem;line-height:1;letter-spacing:-.04em}.totals .mut{font-size:1.45rem}
+#e-out{margin-top:1.8rem}#e-acts{display:flex;gap:.9rem;justify-content:center;margin-top:2rem}
+.screen dialog{font-size:1.4rem;width:min(44rem,90vw)}.screen dialog h2{font-size:2.2rem}.screen dialog .btn{font-size:1.4rem;min-height:4rem}
+/* Squarer screens, such as an old 4:3 projector: the bar goes across the top. */
+@media (max-aspect-ratio:3/2){#p-live .bar{grid-column:1/3;grid-row:1}#l-prof{display:block}#qr-box{grid-row:2;width:min(100vh - 3.25rem,62vw)}.count .btn{padding:0 1.2rem}.big{flex-wrap:wrap;gap:.9rem}.big strong{font-size:8.5rem}.count .how{font-size:2.1rem}.count .left{font-size:2rem;margin-top:.4rem}#out{height:14rem}.asking #out{height:17rem}#keys{flex-wrap:wrap;gap:.5rem 1.2rem}}
+@media (max-width:700px){html.screen{font-size:9px}body{overflow:auto}#p-live{display:flex;flex-direction:column;height:auto}#p-live .bar{order:-1}#qr-box{width:100%}.spot{order:-1}.scans{min-height:20rem;max-height:60vh}#rooms{grid-template-columns:1fr;padding:.3rem 1.5rem 2rem}.bar #clock,.bar #l-prof{display:none}}

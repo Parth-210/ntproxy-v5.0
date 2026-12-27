@@ -1,0 +1,21 @@
+{
+  "name": "ntproxy",
+  "version": "5.0.0",
+  "private": true,
+  "description": "QR attendance for IIIT Surat",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "@simplewebauthn/server": "^11.0.0",
+    "dotenv": "^16.6.1",
+    "express": "^4.22.1",
+    "pg": "^8.22.0",
+    "qrcode": "^1.5.4"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

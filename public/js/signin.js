@@ -1,0 +1,81 @@
+(() => {
+  const { api, el, $, saved } = NT, main = $('#main'), HOME = { student: '/student', professor: '/professor', admin: '/admin' };
+  const phone = /android|iphone|ipad|ipod/i.test(navigator.userAgent);
+  const logo = z => el('img.logo', { src: '/img/logo.svg', alt: '', width: z, height: z });
+  const trust = () => el('p.trust', 'Trusted by IIIT Surat', el('img', { src: '/img/iiit-surat.webp', alt: '', width: 14, height: 18 }));
+  const err = text => el('p.err', { role: 'alert', style: 'margin-top:.9rem' }, text);
+  const round = n => el('span.done', { style: 'width:7rem;height:7rem;border-radius:99rem;background:var(--btn);color:var(--ac);display:inline-flex;align-items:center;justify-content:center' }, { svg: n });
+  const link = (text, onclick) => el('button.link', { type: 'button', onclick }, text);
+  const put = (...x) => { main.replaceChildren(...x.flat().filter(Boolean)); main.querySelector('.done svg')?.setAttribute('width', '56'); main.querySelector('input')?.focus(); };
+  const run = async (b, e, fn) => { b.disabled = true; e.textContent = ''; try { await fn(); } catch (x) { e.textContent = x.message; return x; } finally { b.disabled = false; } };
+  // The code screen comes back if the phone closes this page while someone reads their email.
+  const KEEP = 'nt-code', keep = v => { try { return v === undefined ? JSON.parse(sessionStorage.getItem(KEEP)) : v ? sessionStorage.setItem(KEEP, JSON.stringify(v)) : sessionStorage.removeItem(KEEP); } catch { return null; } };
+  const sent = () => { const c = keep(); return c && Date.now() - c.at < 600e3 ? c : null; };
+  async function send(email, lost) { const r = await api('/code', { body: { email, lost, ...(Passkey.works() ? {} : { passkey: false }) }, timeout: 30000 }); if (!r.request) return r; const c = { ...r, lost, at: Date.now() }; keep(c); return c; }
+
+  function email(value = '', note = '') {
+    const e = err(note), input = el('input', { type: 'email', autocomplete: 'email', autocapitalize: 'off', spellcheck: 'false', placeholder: phone ? 'yourroll@iiitsurat.ac.in' : 'name@iiitsurat.ac.in', 'aria-label': 'College email', required: true }), go = el('button.go', { 'aria-label': 'Continue', svg: 'right' });
+    input.value = value;
+    put(logo(96), el('h1', 'NTProxy'), trust(), el('form', { novalidate: true, onsubmit: ev => { ev.preventDefault(); run(go, e, async () => {
+      let v = input.value.trim().toLowerCase(); if (v && !v.includes('@')) v += '@iiitsurat.ac.in';
+      const c = sent(); if (c?.email === v && Date.now() - c.at < CodeStep.WAIT) return code(c); // came back within the wait: that code still works
+      try { const r = await send(v); r.next === 'passkey' ? returning(v) : code(r); } catch (x) { if (x.code === 'phone') return location.assign('/student'); if (x.code === 'browser') return put(Help.browser()); throw x; }
+    }); } }, el('div.pill.panel', input, go)), !phone && el('p', { style: 'margin-top:1.1rem;font-weight:500' }, 'For professors and admins. Students use their phone.'), e, !phone && el('a.btn.soft', { href: '/projector', style: 'margin-top:2.5rem' }, 'Projector login'));
+  }
+  function code(c) {
+    put(logo(64), CodeStep(c, { send: () => send(c.email, c.lost), back: () => email(c.email), async done(r) {
+      keep(null);
+      if (r.role !== 'student') location.replace(HOME[r.role]); else if (r.next === 'register') setup(); else if (c.lost) await request(); else returning(c.email);
+    } }));
+  }
+
+  /* Passkeys */
+  const home = () => location.replace('/student');
+  const mine = () => saved('nt-pk', '1'); // this phone has a passkey, so next time no email is asked for
+  async function usePasskey() {
+    try { await Passkey.use(); } catch (x) { Passkey.prepareUse(); if (x.code !== 'no-passkey') throw x; saved('nt-pk', null); return email('', x.message); }
+    mine(); home();
+  }
+  // After a second failure the usual causes are listed, not only the error.
+  const helped = (e, more) => { let n = 0; const box = el('div', { hidden: true }, more()); e.after(box); return x => { if (x && !x.offline && ++n > 1) box.hidden = false; }; };
+  function setup() {
+    if (!Passkey.works()) return put(Help.browser());
+    const e = err(), b = el('button.btn.wide', 'Set up passkey'), lock = el('p.err', { role: 'status', hidden: true, style: 'margin-top:.9rem' }, Passkey.works() ? 'No screen lock or biometrics found. Set one up in phone settings.' : '');
+    b.onclick = async () => stuck(await run(b, e, async () => {
+      try { await Passkey.create(); }
+      catch (x) { if (x.code === 'has-passkey') return returning(); if ([401, 403].includes(x.status)) return email('', 'Enter your email once more to finish.'); Passkey.prepareCreate(); throw x; } // saved after all, or signed out meanwhile
+      mine(); install();
+    }));
+    put(round('finger'), el('h1', 'Set up passkey'), el('p.sub', 'Sign in with your fingerprint, face or screen lock from now on. No more codes.'), b, lock, e); const stuck = helped(e, () => [Help.passkey(), el('p.sub', Help.hand)]);
+    // Checked before the tap, and again when they come back from the settings.
+    const look = async () => { if (!b.isConnected) return document.removeEventListener('visibilitychange', look); if (!document.hidden) lock.hidden = await Passkey.ready(); };
+    document.addEventListener('visibilitychange', look); look(); Passkey.prepareCreate();
+    navigator.serviceWorker?.register('/sw.js').catch(() => {});
+  }
+  // This phone or this account already has a passkey, so there is no email step.
+  function returning(to) {
+    if (!Passkey.works()) return put(Help.browser());
+    const e = err(), b = el('button.btn.wide', { svg: 'finger' }, 'Use passkey'); b.onclick = async () => stuck(await run(b, e, usePasskey)); Passkey.prepareUse();
+    put(logo(96), el(to ? 'h1' : 'h1', to ? 'Use passkey' : 'NTProxy'), !to && trust(), el('p.sub', to ? 'This account already has a passkey.' : 'Sign in with your fingerprint, face or screen lock.'), b, e,
+      to ? el('div.pair', link('Change email', () => email(to)), link('Lost or changed phone?', () => lost(to))) : link('Use email instead', () => email()));
+    const stuck = helped(e, () => el('p.sub', to ? 'Is your passkey no longer on this phone? Tap Lost or changed phone.' : 'Is your passkey no longer on this phone? Tap Use email instead.'));
+  }
+  async function lost(to) {
+    const c = await NT.ask('Ask for a reset?', 'We first send a code to your college email, to check that it is you. Then an admin approves the reset. Your professor can also do it for you in class.', [{ text: 'Cancel', kind: 'soft' }, { text: 'Send code', run: () => send(to, true) }]);
+    if (c) code(c);
+  }
+  async function request() {
+    await api('/passkey/reset', { method: 'POST' });
+    put(round('check'), el('h1', 'Request sent'), el('p.sub', 'Once it is approved, sign in with your email again to set up this phone. Until then your professor can mark you by hand.'), el('a.btn.wide', { href: '/' }, 'Done'));
+  }
+  // Asked right after the passkey. An iPhone keeps the app's sign-in apart from the browser's, so there it asks for the passkey once more.
+  function install() {
+    if (!Install.due()) return home();
+    const later = () => { Install.later(); home(); }, b = el('button.btn.wide', Install.ios ? 'Got it' : 'Install');
+    b.onclick = Install.ios ? later : async () => { if (await Install.now()) put(round('check'), el('h1', 'NTProxy is installed'), el('p.sub', 'Next time, open it from your Home Screen.'), el('button.btn.wide', { onclick: home }, 'Continue')); };
+    put(logo(88), el('h1', Install.title), el('p.sub', Install.why), Install.ios && Install.steps(), b, !Install.ios && link('Not now', later));
+  }
+
+  const start = () => { if (!navigator.cookieEnabled) return put(Help.cookies()); const c = sent(); if (c) code(c); else if (phone && Passkey.works() && (saved('nt-pk') || navigator.standalone)) returning(); else email(); };
+  api('/me').then(({ user }) => { if (!user) start(); else if (user.kind === 'full') location.replace(HOME[user.role]); else user.next === 'register' ? setup() : returning(user.email); }, start);
+})();
