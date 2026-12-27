@@ -25,17 +25,17 @@
     if (p.endsWith('/end')) { live = false; const l = all(); inn = false; tell('ended'); return say({ total: D.students.length, present: l.filter(m => m[1]).length }); }
     if (p.endsWith('/everyone')) return say({ error: 'Not in the practice. Mark one student by hand instead.' }, 400);
     if (p === '/logout') { inn = false; return say({ ok: true }); }
-    if (p === '/sessions/' + id) return say({ id, class: D.name, students: D.students, marks: all(), started_at: new Date(began).toISOString(), ended_at: null });
+    if (p === '/sessions/' + id) return say({ id, name: null, nth: 1, class: D.name, students: D.students, marks: all(), started_at: new Date(began).toISOString(), ended_at: null });
     return say({ ok: true });
   };
 
   // Whatever is typed always lands in the box it is for, wherever the last click was.
-  const box = () => (!$('#p-code').hidden ? $('#code') : !$('#p-live').hidden && $('#ask').hidden ? $('#type') : null);
+  const box = () => (!$('#p-code').hidden ? $('#code') : $('#p-live').hidden ? null : $('#ask').hidden ? $('#type') : $('#ask input'));
   const key = k => {
     const f = box(), put = v => { f.value = v; f.dispatchEvent(new Event('input', { bubbles: true })); }; f?.focus();
     if (f && k.length === 1) put(f.value + k);
     else if (f && k === 'Backspace' && f.value) put(f.value.slice(0, -1));
-    else if (f?.id === 'code') { if (k === 'Enter') f.form.requestSubmit(); } else (f || document.activeElement).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+    else if (f?.form && k === 'Enter') f.form.requestSubmit(); else if (f?.id === 'code') {} else (f || document.activeElement).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
   };
   addEventListener('focus', () => { if (document.activeElement === document.body) box()?.focus(); });
 

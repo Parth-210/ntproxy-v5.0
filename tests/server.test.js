@@ -136,7 +136,11 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     assert.equal((await pc('/classrooms')).status, 401, 'the projector sign-in is not a normal sign-in');
     const s2 = (await ok(pc(`/classrooms/${room.id}/start`, {}, 'POST', X))).session, m = { marks: [{ id: randomUUID(), roll: rolls[0], present: true }] };
     await ok(pc(`/sessions/${s2}/marks`, m, 'POST', X)); assert.equal((await pc(`/sessions/${live}/marks`, m, 'POST', X)).status, 404);
-    await ok(pc(`/sessions/${s2}/end`, {}, 'POST', X)); assert.equal((await pc(`/sessions/${s2}/marks`, m, 'POST', X)).status, 404);
+    // It can name that session, and the dashboard shows the same name.
+    const call = (sid, name) => pc('/sessions/' + sid, { name }, 'PATCH', X), named = async () => (await ok(prof('/sessions/' + s2))).name;
+    await ok(call(s2, '  Trees and heaps ')); assert.equal(await named(), 'Trees and heaps'); assert.equal((await call(s2, 'x'.repeat(81))).status, 400); assert.equal((await call(live, 'Not mine')).status, 404); assert.equal((await people[0].b('/sessions/' + s2, { name: 'Hi' }, 'PATCH')).status, 403);
+    await ok(call(s2, '')); assert.equal(await named(), null); await ok(call(s2, 'Trees'));
+    await ok(pc(`/sessions/${s2}/end`, {}, 'POST', X)); assert.equal((await pc(`/sessions/${s2}/marks`, m, 'POST', X)).status, 404); assert.equal((await call(s2, 'Too late')).status, 404); assert.equal(await named(), 'Trees');
   });
   await t.test('no address lets a projector sign-in see or change a past lecture', async () => {
     const X = { 'x-nt-screen': 'projector' }, pc = browser('Windows NT'), past = live; await ok(pc('/projector', { password: 'blue mango 42' }));

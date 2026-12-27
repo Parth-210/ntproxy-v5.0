@@ -11,7 +11,7 @@
 <section id="p-live" hidden>
   <div id="qr-box"><div><canvas id="qr" role="img" aria-label="QR code to mark attendance"></canvas><div id="qr-msg" hidden><p></p><button class="btn">Open for 5 more minutes</button><small role="timer"></small></div></div></div>
   <div class="side">
-    <div class="head"><b id="l-class"></b><button class="btn soft" id="end"></button></div>
+    <div class="head"><div class="title"><b id="l-class"></b><button type="button" id="l-name" aria-label="Rename session"></button></div><button class="btn soft" id="end"></button></div>
     <div class="tiles"><div class="tile"><strong id="n" class="num">0</strong><span>of <span id="of"></span> present</span><div class="meter"><i id="fill"></i></div></div>
       <div class="tile" id="clock"><i class="heat"></i><strong id="left" class="num"></strong><span id="left-say">left to scan</span><button class="btn soft" id="more" hidden>+5 min</button><div class="meter"><i id="run"></i></div></div></div>
     <div class="low"><div class="find"><label for="type" id="s-ic"></label><input id="type" class="num" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Type a roll number" aria-label="Roll number"></div>

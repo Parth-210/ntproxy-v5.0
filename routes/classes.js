@@ -240,7 +240,7 @@ r.post('/sessions/:id/end', screen, h(async req => {
   await q(`UPDATE logins SET session_id = NULL, expires_at = now() + interval '${AFTER}' WHERE kind = 'projector' AND session_id = $1`, [s.id]);
   return t;
 }));
-r.patch('/sessions/:id', prof, h(async req => {
+r.patch('/sessions/:id', screen, h(async req => {
   const s = await S.open(req.user, uuid(req.params.id));
   await q('UPDATE sessions SET name = $2 WHERE id = $1', [s.id, String(req.body.name || '').trim() ? text(req.body.name, 80, 'The session name') : null]);
   return { ok: true };

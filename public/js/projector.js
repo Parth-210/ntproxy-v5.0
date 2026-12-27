@@ -89,7 +89,7 @@
     let waiting = []; try { const x = JSON.parse(saved(store(id))); if (Array.isArray(x)) waiting = x.filter(m => m?.id && m.roll && m.show); } catch {}
     L = { ...s, codes: [], next: 0, closesAt: null, acked: 0, added: 0, offline: false, hold: 0 };
     L.m = new Marking({ students: s.students, marks: s.marks, waiting, changed: draw });
-    $('#l-class').textContent = s.class; $('#end').textContent = own ? 'End session' : 'End session & log out'; grow = true; awake(true);
+    $('#l-class').textContent = s.class; titled(L); $('#end').textContent = own ? 'End session' : 'End session & log out'; grow = true; awake(true);
     document.title = `${s.class} attendance`; show('p-live'); $('#type').value = ''; $('#type').focus(); draw();
     const me = L;
     poll(me); frame(me);
@@ -173,7 +173,7 @@
   // It closes by itself 5 seconds after nobody is left to mark, or 10 seconds after the time is up. Any key or press starts
   // the seconds again, so nobody is cut off while marking, and it waits for marks that are not saved yet.
   function closing(l, now, open) {
-    const done = l.left === 0 && l.students.length > 0; if (!done) l.stay = false;
+    const done = l.left === 0 && l.students.length > 0 && !l.naming; if (!done) l.stay = false;
     const why = l.closesAt === null || l.ending || l.hold || l.offline || l.m.queue.length ? null : done && !l.stay ? 'done' : open ? null : 'time';
     if (why !== l.why || !l.due) { l.why = why; l.wait = why === 'done' ? 5000 : 10000; l.due = why && now + l.wait; }
     const s = why ? Math.max(1, Math.ceil((l.due - now) / 1000)) : 0, bye = $('#bye'); put(bye, 'hidden', why !== 'done'); if ($('#out').classList.contains('byes') !== (why === 'done')) $('#out').classList.toggle('byes');
@@ -370,6 +370,19 @@
     } }, box, err, el('div.acts', go, el('button.btn.soft', { type: 'button', onclick: () => shut() }, 'Cancel', el('kbd', 'Esc'))));
     hide(box, true); const asked = beside('Mark all present', n, form); refresh = () => { if (!l.left) return shut(); n.textContent = l.left === 1 ? 'Mark 1 present' : `Mark all ${l.left} present`; }; refresh(); box.focus(); await asked;
   }
+
+  /* The session's name, the same one the dashboard shows. Changing it opens beside the QR like every other question. */
+  const titled = l => $('#l-name').replaceChildren(el('span', l.name || 'Session ' + l.nth), el('i', { svg: 'edit' }));
+  $('#l-name').onclick = async () => {
+    const l = L, box = el('input.field', { autocomplete: 'off', spellcheck: 'false', maxlength: 80, value: l.name || '', 'aria-label': 'Session name', placeholder: 'Session ' + l.nth }), err = el('p.err', { role: 'alert' }), go = el('button.btn', 'Save');
+    const form = el('form', { novalidate: true, onsubmit: async e => {
+      e.preventDefault(); if (go.disabled) return; const v = box.value.trim(); if (v === (l.name || '')) return shut?.(); const free = NT.spin(go); err.textContent = ''; l.hold++;
+      try { await api('/sessions/' + l.id, { method: 'PATCH', body: { name: v } }); l.name = v || null; if (l.dead) return; titled(l); if (panel.contains(box)) shut?.(); toast('Saved', null, 1300); }
+      catch (x) { err.textContent = x.message; box.focus(); } finally { l.hold--; free(); }
+    } }, box, err, el('div.acts', go, el('button.btn.soft', { type: 'button', onclick: () => shut() }, 'Cancel', el('kbd', 'Esc'))));
+    // It doesn't end by itself with everyone marked while a name is being typed. When the time is up it still does.
+    const asked = beside('Rename session', el('h1', 'Rename session'), form); l.naming = true; box.focus(); box.select(); await asked; l.naming = false;
+  };
 
   /* End */
   $('#end').onclick = async () => {
