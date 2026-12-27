@@ -98,7 +98,7 @@
     const tabs = () => group('Show', [['sessions', `Sessions ${c.sessions.length}`], ['students', `Students ${c.students.length}`]], view, v => { view = v; show = 'all'; paint(); });
     function paint() {
       table = null; bar.hidden = !c.sessions.length && !c.students.length; bar.replaceChildren(tabs());
-      foot.replaceChildren(...[view === 'students' && c.students.length > 0 && el('button', { onclick: () => removeMany(c) }, 'Remove students'), el('button', { onclick: () => putAway(c) }, c.sessions.length ? 'Archive this class' : 'Delete this class')].filter(Boolean));
+      foot.replaceChildren(...[view === 'students' && c.students.length > 0 && el('button', { onclick: () => removeMany(c) }, { svg: 'minus' }, 'Remove students'), el('button', { onclick: () => putAway(c) }, { svg: c.sessions.length ? 'box' : 'x' }, c.sessions.length ? 'Archive this class' : 'Delete this class')].filter(Boolean));
       if (view === 'students') return students();
       if (!c.sessions.length) return body.replaceChildren(howTo(c));
       table = NT.table({ rows: c.sessions, find: s => nameOf(s), open: s => go('lecture=' + s.id), cols: [
@@ -168,11 +168,11 @@
       note.replaceChildren(live || counts ? '' : d ? say('This session is archived', `It does not count for anyone. ${d.source === 'admin' ? 'Archived by admin ' : 'Archived by '}${d.by}, ${when(d.at)}.${d.reason ? ' Reason: ' + d.reason : ''}`, 'Restore') : say('Nobody was present', 'So this session does not count for anyone.', 'Count it anyway'));
     }
     const turn = async (on, b) => { const free = b ? spin(b) : () => {}; try { await api(`/sessions/${id}/counts`, { body: { counts: on } }); toast(on ? 'This session counts for everyone' : 'Session archived', on ? null : { text: 'Undo', run: () => turn(true) }); await route(); } catch (x) { toast(x.message); free(); } };
-    const away = el('button', { onclick: async () => { if (await ask('Archive this session?', 'It stops counting for every student. Nothing is deleted, and you can restore it here at any time.', [{ text: 'Cancel', kind: 'soft' }, { text: 'Archive', value: true }])) turn(false); } }, 'Archive this session');
+    const away = el('button', { onclick: async () => { if (await ask('Archive this session?', 'It stops counting for every student. Nothing is deleted, and you can restore it here at any time.', [{ text: 'Cancel', kind: 'soft' }, { text: 'Archive', value: true }])) turn(false); } }, { svg: 'box' }, 'Archive this session');
     bar.append(slot, t.search);
     main.replaceChildren(el('a.link.back', { href: '#class=' + s.classroom }, { svg: 'left' }, s.class), el('div.title', el('div', el('h1', live ? title : nameSession(s, el('span', title), route)), el('p.mut', live ? [dot(), ` Started ${time(s.started_at)}`] : `${day(s.started_at)}, started ${time(s.started_at)}, ended ${time(s.ended_at)}`)),
       el('div.tools', live ? [el('button.btn.warn', { onclick: () => end(s) }, 'End session'), el('button.btn', { onclick: async () => { if (await askScreen('Show QR here', () => true)) toScreen(id); } }, { svg: 'screen' }, 'Show QR here')] : download(`/api/sessions/${id}/csv`, 'Download this session', 'Opens in Excel'))), note, bar, ...t.body,
-    el('div.under', el('button', { onclick: () => history(id) }, 'See every change'), away));
+    el('div.under', el('button', { onclick: () => history(id) }, { svg: 'clock' }, 'See every change'), away));
     fill();
     // While it runs, this follows the classroom screen.
     if (live) watch = setInterval(async () => { if (document.hidden || waiting) return; const k = saves; try { const r = await api(`/sessions/${id}/live?from=9e15`); if (location.hash !== hash) return; if (r.ended) { at = null; return route(); } if (r.size !== s.students.length) { s.students = (await api('/sessions/' + id)).students; t.set(s.students); } const next = JSON.stringify(r.marks); if (k !== saves || waiting || next === was) return; was = next; take(r.marks); fill(); } catch {} }, 2000);
