@@ -199,7 +199,15 @@
     d.append(el('span.badge', { svg: url ? 'link' : 'scan' }), el('h1', url ? 'Link found' : pay ? 'Payment QR code' : 'Text found'), el('p.sub', pay ? 'Pay with your UPI app. ' : '', 'This is not an attendance QR code.'), el('div.panel.what', url && el('b', url.host), el('p', text)), url ? el('a.btn.wide', { href: url.href, target: '_blank', rel: 'noopener noreferrer' }, 'Open link') : '', copy, el('button.link', { onclick: () => leave(MS) }, 'Scan again'));
     navigator.vibrate?.(40); sheet.replaceChildren(d); rise(() => { closed = { text, at: performance.now() + 1500 }; open('scan'); });
   }
-  function result(r) { const good = ['present', 'already'].includes(r.result), d = el('div'); const mine = good && fetchClasses(); if (r.result === 'present') mine.then(() => { just = r.room; }, () => {}); sheet.replaceChildren(d); rise(() => open(good ? 'classes' : 'scan')); Result(d, r, el('button.btn.wide', { onclick: () => leave(MS) }, good ? 'Done' : 'Scan again'), mine); }
+  // Marked just now: a moment for the tick, then Attendance opens by itself. A touch keeps the result open until Done, and so does a list that did not load.
+  function onward(ready) {
+    const mine = layer; let held = false; sheet.onpointerdown = () => { held = true; };
+    Promise.all([ready, new Promise(r => setTimeout(r, 1400))]).then(() => {
+      if (held || layer !== mine || document.hidden) return; leave(MS);
+      main.inert = tabs.inert = true; setTimeout(() => { if (!layer) main.inert = tabs.inert = false; }, 600); // a late tap on Done must not press what is behind it
+    }, () => {});
+  }
+  function result(r) { const good = ['present', 'already'].includes(r.result), d = el('div'); const mine = good && fetchClasses(); if (r.result === 'present') mine.then(() => { just = r.room; }, () => {}); sheet.replaceChildren(d); rise(() => open(good ? 'classes' : 'scan')); Result(d, r, el('button.btn.wide', { onclick: () => leave(MS) }, good ? 'Done' : 'Scan again'), mine); if (r.result === 'present') onward(mine); }
 
   const load = async (title, get, draw) => { const mine = turn, ready = waiting = NT.loading(main, 4); try { const d = await get(); if (mine !== turn) return; ready(); main.replaceChildren(self(), el('h1', title), ...draw(d)); if (just) reward(d); } catch (x) { if (mine !== turn) return; ready(); if (x.status === 401) return location.replace('/'); main.replaceChildren(self(), el('h1', title), NT.nothing('x', 'This did not load', x.message, el('button.btn.soft', { onclick: () => load(title, get, draw) }, 'Try again'))); } };
   // What the college's minimum means in sessions, in a few words. The colour hints at it: enough, a little short, or under half.
@@ -209,10 +217,20 @@
   // The reward after a scan. A spark charges the class's bar, then pushes it on to its new place, and the percentage pops. A perfect
   // class also gets a light running around its border. Only position, size and fading change, and everything extra is removed after.
   let just = null;
+  // The class scanned last is first in the list. This phone remembers the order.
+  const tops = () => { try { return JSON.parse(NT.saved('nt-top')) || []; } catch { return []; } }, sorted = l => { const t = tops(), at = c => t.indexOf(c.id) + 1 || 99; return [...l].sort((a, b) => at(a) - at(b)); };
+  // It glides up from its old place while the others make room.
+  function raise(c, card) {
+    const all = [...main.querySelectorAll('.cls')], was = all.map(n => n.getBoundingClientRect().top), moved = all[0] !== card; NT.saved('nt-top', JSON.stringify([c.id, ...tops().filter(x => x !== c.id)].slice(0, 30)));
+    if (moved) all[0].before(card); const r = card.getBoundingClientRect(); if (r.top < 0 || r.bottom > innerHeight - 100) card.scrollIntoView({ block: 'center' });
+    if (!moved || calm.matches) return false; card.style.zIndex = 1;
+    all.forEach((n, i) => { const to = n.getBoundingClientRect().top, y = Math.min(was[i], innerHeight) - to; if (y && Math.min(was[i], to) < innerHeight) n.animate([{ transform: `translateY(${y}px)` }, { transform: 'none' }], { delay: 240, duration: 480, easing: EASE, fill: 'backwards' }); });
+    return true;
+  }
   function reward(list) {
-    const c = list.find(c => c.id === just), card = c && main.querySelector(`[data-c="${c.id}"]`); just = null; if (!card || !c.present || calm.matches) return;
-    const [, pct, , count] = card.querySelector('.two').children, meter = card.querySelector('.meter'), bar = meter.firstChild, was = c.held > 1 ? (c.present - 1) / (c.held - 1) : 0, now = c.present / c.held, r = card.getBoundingClientRect(); if (r.top < 0 || r.bottom > innerHeight - 100) card.scrollIntoView({ block: 'center' });
-    const WAIT = 380, CHARGE = 620, PUSH = was < now ? 620 : 0, all = CHARGE + PUSH, wide = meter.offsetWidth * now, from = was < now ? was / now : 1, cut = CHARGE / all, slowIn = 'cubic-bezier(.5,0,.8,.6)', slowOut = 'cubic-bezier(.15,.8,.3,1)', full = perfect(c);
+    const c = list.find(c => c.id === just), card = c && main.querySelector(`[data-c="${c.id}"]`); just = null; if (!card) return; const moved = raise(c, card); if (!c.present || calm.matches) return;
+    const [, pct, , count] = card.querySelector('.two').children, meter = card.querySelector('.meter'), bar = meter.firstChild, was = c.held > 1 ? (c.present - 1) / (c.held - 1) : 0, now = c.present / c.held;
+    const WAIT = moved ? 780 : 380, CHARGE = 620, PUSH = was < now ? 620 : 0, all = CHARGE + PUSH, wide = meter.offsetWidth * now, from = was < now ? was / now : 1, cut = CHARGE / all, slowIn = 'cubic-bezier(.5,0,.8,.6)', slowOut = 'cubic-bezier(.15,.8,.3,1)', full = perfect(c);
     const glow = el('i.glow'), spark = el('i.spark'), fx = el('span.fx.' + tone(c), { style: `left:${meter.offsetLeft}px;top:${meter.offsetTop}px;width:${wide}px;height:${meter.offsetHeight}px` }, glow, spark), extra = [fx]; if (full) extra.push(el('span.orbit', el('i')), el('span.cover'), el('span.halo'));
     const go = (n, steps, more) => n.animate(steps, { delay: WAIT, fill: 'both', ...more }), two = f => PUSH ? [{ transform: f(0), easing: slowIn }, { transform: f(from), offset: cut, easing: slowOut }, { transform: f(1) }] : [{ transform: f(0), easing: slowIn }, { transform: f(1) }];
     card.classList.add('win'); card.append(...extra);
@@ -221,12 +239,12 @@
     if (PUSH) go(bar, [{ transform: `translateX(${100 * (from - 1)}%)`, easing: slowOut }, { transform: 'none' }], { delay: WAIT + CHARGE, duration: PUSH });
     const say = k => { const t = Math.round(100 * (was + (now - was) * k)) + '%'; if (pct.lastChild.data !== t) pct.lastChild.data = t; }; say(0); count.textContent = `${c.present - 1} of ${c.held - 1}`;
     const t0 = performance.now() + WAIT + CHARGE; requestAnimationFrame(function f(t) { if (!card.isConnected) return; if (t < t0) return requestAnimationFrame(f); const k = PUSH ? Math.min(1, (t - t0) / PUSH) : 1; say(1 - (1 - k) ** 3); if (k < 1) return requestAnimationFrame(f); count.textContent = `${c.present} of ${c.held}`; card.classList.add('won'); navigator.vibrate?.(full ? [20, 60, 30] : 20); });
-    setTimeout(() => { for (const n of extra) n.remove(); card.classList.remove('win', 'won'); }, WAIT + all + 3200);
+    setTimeout(() => { for (const n of extra) n.remove(); card.classList.remove('win', 'won'); card.style.zIndex = ''; }, WAIT + all + 3200);
   }
   // The list is shown at once from the last look, and checked behind the scenes.
   let asking; const fetchClasses = () => asking ||= api('/my/classes').then(l => { known = l; knownAt = Date.now(); return l; }).finally(() => { asking = null; });
   function classes() {
-    const draw = list => (list.length ? [Install.due() ? invite(classes, el('button.link', { onclick: () => { Install.later(); classes(); } }, 'Not now')) : '', ...total(list), ...list.map(c => el('button.panel.card.cls' + (perfect(c) ? '.pf' : ''), { 'data-c': c.id, onclick: () => one(c) }, el('span.two', el('b', c.name), el('b' + (perfect(c) ? '.star' : ''), perfect(c) && { svg: 'star' }, c.held ? Math.round(100 * c.present / c.held) + '%' : ''), el('span.mut', c.professor), el('span.mut', c.held ? `${c.present} of ${c.held}` : 'No sessions yet')), c.held ? el('span.meter', el('i.' + tone(c), { style: `width:${100 * c.present / c.held}%` })) : '', perfect(c) || brief(c) ? el('span.mut.say', tell(c)) : ''))] : [NT.nothing('people', 'No classes yet', `Your professor adds you with your roll number, ${me.roll}.`)]);
+    const draw = list => (list.length ? [Install.due() ? invite(classes, el('button.link', { onclick: () => { Install.later(); classes(); } }, 'Not now')) : '', ...total(list), ...sorted(list).map(c => el('button.panel.card.cls' + (perfect(c) ? '.pf' : ''), { 'data-c': c.id, onclick: () => one(c) }, el('span.two', el('b', c.name), el('b' + (perfect(c) ? '.star' : ''), perfect(c) && { svg: 'star' }, c.held ? Math.round(100 * c.present / c.held) + '%' : ''), el('span.mut', c.professor), el('span.mut', c.held ? `${c.present} of ${c.held}` : 'No sessions yet')), c.held ? el('span.meter', el('i.' + tone(c), { style: `width:${100 * c.present / c.held}%` })) : '', perfect(c) || brief(c) ? el('span.mut.say', tell(c)) : ''))] : [NT.nothing('people', 'No classes yet', `Your professor adds you with your roll number, ${me.roll}.`)]);
     if (!known || asking) return load('Attendance', fetchClasses, draw);
     const mine = turn, was = JSON.stringify(known); main.replaceChildren(self(), el('h1', 'Attendance'), ...draw(known)); if (just) reward(known); if (Date.now() - knownAt < 5000) return;
     fetchClasses().then(l => { if (mine === turn && JSON.stringify(l) !== was) main.replaceChildren(self(), el('h1', 'Attendance'), ...draw(l)); }, x => { if (mine !== turn) return; if (x.status === 401) location.replace('/'); else NT.toast(x.message); });
@@ -248,7 +266,7 @@
   // Open the camera at once from what this phone remembers, and check the sign-in alongside.
   const keep = u => { me = u; NT.saved('nt-me', JSON.stringify(u)); };
   try { me = JSON.parse(NT.saved('nt-me')); } catch {}
-  const start = location.hash === '#attendance' ? 'classes' : 'scan'; if (start !== 'scan') history.replaceState(null, '', location.pathname);
+  const start = location.hash === '#attendance' ? 'classes' : 'scan'; if (start !== 'scan') { history.replaceState(null, '', location.pathname); try { just = JSON.parse(sessionStorage.getItem('nt-just')); sessionStorage.removeItem('nt-just'); } catch {} }
   if (me?.role === 'student') open(start);
   api('/me').then(({ user }) => { if (user?.role !== 'student' || user.kind !== 'full') { stop(); NT.saved('nt-me', null); return location.replace('/'); } const first = !me; keep(user); if (first) open(start); }, x => { if (!me) main.replaceChildren(el('h1', "Can't connect"), el('p.mut', x.message), el('button.btn', { style: 'margin-top:1rem', onclick: () => location.reload() }, 'Try again')); });
   navigator.serviceWorker?.register('/sw.js').catch(() => {});

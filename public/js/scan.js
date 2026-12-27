@@ -3,7 +3,12 @@
   const { api, el, $ } = NT, main = $('#main'), code = location.hash.slice(1);
   history.replaceState(null, '', '/s'); // a copied or reopened page can't scan again
   const home = () => el('a.btn.wide', { href: '/student#attendance' }, 'My attendance'), again = () => el('a.btn.wide', { href: '/student' }, 'Scan again');
-  const show = r => Result(main, r, ['old', 'late'].includes(r.result) ? again() : home(), ['present', 'already'].includes(r.result) && api('/my/classes'));
+  const show = r => { const mine = ['present', 'already'].includes(r.result) && api('/my/classes'); Result(main, r, ['old', 'late'].includes(r.result) ? again() : home(), mine); if (r.result === 'present') onward(r.room, mine); };
+  // Marked just now: Attendance opens by itself after the tick, and plays the reward there. A touch keeps this page open.
+  function onward(room, ready) {
+    let held = false; main.onpointerdown = () => { held = true; }; try { sessionStorage.setItem('nt-just', JSON.stringify(room)); } catch {}
+    Promise.all([ready, new Promise(r => setTimeout(r, 1800))]).then(() => { if (!held && !document.hidden) location.replace('/student#attendance'); }, () => {});
+  }
   const say = (icon, h, p, ...x) => main.replaceChildren(el('span.badge', { svg: icon }), el('h1', h), el('p.sub', p), ...x);
   async function send() {
     if (!code) return location.replace('/student');
