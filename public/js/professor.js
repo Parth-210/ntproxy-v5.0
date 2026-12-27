@@ -68,16 +68,16 @@
       const l = on(c), open = '#class=' + c.id;
       return el('article.cl', { onclick: e => e.target.closest('a,button') || go(open.slice(1)) },
         el('header', el('h3', el('a', { href: open }, c.name)), el('p', l ? [dot(), ` Taking attendance now, ${l.present} of ${l.total}`] : [c.batch, many(c.students, 'student')].filter(Boolean).join(', '))),
-        c.sessions ? el('div.how-far', el('div', el('b.num' + (below(c.present, c.held) ? '.low' : ''), share(c.present, c.held) || '–'), el('span', 'attendance')),
+        c.sessions ? el('div.how-far', el('div', el('b.num' + (below(c.present, c.held) ? '.low' : ''), share(c.present, c.held) || '–'), el('span', 'average attendance', el('br'), `over ${many(c.sessions, 'session')}`)),
           c.recent.length > 1 && el('div.mini-bars', { role: 'group', 'aria-label': 'Attendance in the last sessions' }, c.recent.map(s => { const t = `${day(s.started_at)}: ${s.present} of ${s.total} present`; return el('a', { href: '#lecture=' + s.id, title: t, 'aria-label': t }, el('i', { style: `height:${Math.max(6, 100 * s.present / (s.total || 1))}%` })); }))) : el('p.none', c.students ? 'No sessions yet.' : 'No students yet.'),
-        c.sessions ? el('footer', el('span', el('b', c.sessions), c.sessions === 1 ? ' session' : ' sessions'), el('span' + (c.low ? '.low' : ''), el('b', c.low), ` below ${min}%`), el('a.btn', { href: `/api/classrooms/${c.id}/csv`, download: true, 'aria-label': `Download attendance for ${c.name}` }, { svg: 'down' }, 'Download attendance'))
+        c.sessions ? el('footer', el('span' + (c.low ? '.low' : ''), el('b', c.low), `${c.low === 1 ? ' student' : ' students'} below ${min}%`), el('a.btn', { href: `/api/classrooms/${c.id}/csv`, download: true, 'aria-label': `Download attendance for ${c.name}` }, { svg: 'down' }, 'Download attendance'))
           : el('footer', c.students ? el('a.btn.soft', { href: open }, 'Open class') : el('button.btn', { type: 'button', onclick: () => add({ ...c, students: [] }) }, 'Add students')));
     };
     const row = (href, a, b, end, click) => el('a.li', { href, onclick: click }, el('span', el('b', a), el('small', b)), end, { svg: 'right' });
     const near = d => { const k = x => new Date(x).toDateString(), n = new Date(); if (k(d) === k(n)) return 'Today'; n.setDate(n.getDate() - 1); return k(d) === k(n) ? 'Yesterday' : day(d); };
     main.replaceChildren(el('div.title', el('div', el('h1', 'Welcome, ' + me.name), el('p.mut', when(Date.now(), { weekday: 'long', day: 'numeric', month: 'long' })))),
       // With one class, its card already says all of this.
-      several ? el('div.nums', num(pct(sum('present'), sum('held')) || '–', 'Overall attendance'), num(o.students, `Student${o.students === 1 ? '' : 's'} in ${o.classes.length} classes`), num(sum('sessions'), sum('sessions') === 1 ? 'Session held' : 'Sessions held'), num(o.low, `Below ${min}%`)) : '',
+      several ? el('div.nums', num(pct(sum('present'), sum('held')) || '–', 'Average attendance'), num(o.students, `Student${o.students === 1 ? '' : 's'} in ${o.classes.length} classes`), num(sum('sessions'), sum('sessions') === 1 ? 'Session held' : 'Sessions held'), num(o.low, `Below ${min}%`)) : '',
       el('h2.sec', several ? 'Your classes' : 'Your class'), el('div.cls' + (several ? '' : '.one'), o.classes.map(card)),
       o.sessions.length ? el('div.duo' + (o.lowest.length ? '' : '.one'), el('section', el('h2.sec', 'Latest sessions'), o.sessions.map(s => { const t = `${near(s.started_at)}, ${time(s.started_at)}`; return row('#lecture=' + s.id, several ? s.class : nameOf(s), s.ended_at ? (several ? `${nameOf(s)}, ${t}` : t) : [dot(), ' Running now'], el('em', `${s.present} of ${s.total}`)); })),
         o.lowest.length > 0 && el('section', el('h2.sec', 'Lowest attendance'), o.lowest.map(p => row('#class=' + p.classroom, p.name, several ? `${p.roll}, ${o.classes.find(c => c.id === p.classroom).name}` : p.roll, el('em.low', exact(p.present, p.held)), () => { want = { view: 'students', show: 'low' }; })))) : '');
@@ -93,7 +93,7 @@
     c.sessions.forEach((s, i) => { s.nth = c.sessions.length - i; }); document.title = c.name + ' · NTProxy';
     const bar = el('div.bar'), body = el('div'), foot = el('div.under');
     main.replaceChildren(el('div.title', el('div', el('h1', nameClass(c, el('span', c.name))),
-      el('p.mut', [c.batch, many(c.students.length, 'student'), sum('held') && pct(sum('present'), sum('held')) + ' attendance'].filter(Boolean).join(', '))),
+      el('p.mut', [c.batch, many(c.students.length, 'student'), sum('held') && pct(sum('present'), sum('held')) + ' average attendance'].filter(Boolean).join(', '))),
     el('div.tools', live ? el('a.btn.sky', { href: '#lecture=' + live.id }, dot(), 'See who is here') : c.students.length > 0 && el('button.btn.sky', { onclick: () => begin(c) }, { svg: 'screen' }, 'Start session'), counted.length > 0 && download(`/api/classrooms/${c.id}/csv`, 'Download attendance', `${counted.length > 1 ? 'All ' : ''}${many(counted.length, 'session')}, opens in Excel`))), bar, body, foot);
     const tabs = () => group('Show', [['sessions', `Sessions ${c.sessions.length}`], ['students', `Students ${c.students.length}`]], view, v => { view = v; show = 'all'; paint(); });
     function paint() {
