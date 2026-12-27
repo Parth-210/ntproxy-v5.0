@@ -20,7 +20,7 @@
       let v = input.value.trim().toLowerCase(); if (v && !v.includes('@')) v += '@iiitsurat.ac.in';
       const c = sent(); if (c?.email === v && Date.now() - c.at < CodeStep.WAIT) return code(c); // came back within the wait: that code still works
       try { const r = await send(v); r.next === 'passkey' ? returning(v) : code(r); } catch (x) { if (x.code === 'phone') return location.assign('/student'); if (x.code === 'browser') return put(Help.browser()); throw x; }
-    }); } }, el('div.pill.panel', input, go)), !phone && el('p', { style: 'margin-top:1.1rem;font-weight:500' }, 'For professors and admins. Students use their phone.'), e, !phone && el('a.btn.soft', { href: '/projector', style: 'margin-top:2.5rem' }, 'Projector login'));
+    }); } }, el('div.pill.panel', input, go)), !phone && el('p', { style: 'margin-top:1.1rem;font-weight:500' }, 'For professors'), e, !phone && el('a.btn.soft', { href: '/projector', style: 'margin-top:2.5rem' }, 'Projector login'));
   }
   function code(c) {
     put(logo(64), CodeStep(c, { send: () => send(c.email, c.lost), back: () => email(c.email), async done(r) {

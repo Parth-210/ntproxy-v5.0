@@ -113,7 +113,7 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     await new Promise(r => setTimeout(r, 5)); await ok(prof(`/sessions/${live}/end`, {}));
     assert.equal((await ok(b('/passkey/login', { id: o.id, ticket: s.data.ticket, response: p.ph.get(o.options) }))).scan.result, 'present');
     assert.equal((await ok(p.b('/scan', scan(live)))).result, 'closed');
-    const x = await ok(b('/passkey/options', {})); assert.equal((await b('/passkey/login', { id: x.id, ticket: s.data.ticket.slice(0, -2) + 'AA', response: p.ph.get(x.options) })).data.scan.result, 'late');
+    const x = await ok(b('/passkey/options', {})); assert.equal((await b('/passkey/login', { id: x.id, ticket: s.data.ticket.replace(/.$/, c => (c === 'A' ? 'B' : 'A')), response: p.ph.get(x.options) })).data.scan.result, 'late');
   });
   await t.test('admin changes need a reason and the professor sees them', async () => {
     assert.equal((await mark(admin, rolls[7], false)).status, 400);
