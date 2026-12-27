@@ -60,18 +60,27 @@
   /* Home: everything in numbers, each class with its download, the latest sessions and who comes least */
   async function home(hash) {
     const o = await api('/overview'); if (location.hash !== hash) return; document.title = 'NTProxy'; min = o.min;
+    if (unseen()) { if (o.classes.some(c => c.sessions)) NT.saved('nt-tour', 'done'); else if (!shown) { shown = true; await Promise.race([guide(Number(NT.saved('nt-tour'))).catch(() => {}), new Promise(r => setTimeout(r, 1200))]); if (location.hash !== hash) return; } }
     if (!o.classes.length) return first();
-    const sum = k => o.classes.reduce((n, c) => n + c[k], 0), num = (n, t) => el('div', el('b.num', n), el('span', t)), on = c => o.sessions.find(s => !s.ended_at && s.classroom === c.id);
-    const t = NT.table({ rows: o.classes, find: c => c.name, open: c => go('class=' + c.id), cols: [
-      { h: 'Class', s: c => c.name, v: c => { const l = on(c); return el('span', c.name, el('small', l ? [dot(), ` Taking attendance now, ${l.present} of ${l.total}`] : [c.batch, many(c.students, 'student')].filter(Boolean).join(', '))); } },
-      { h: 'Sessions', v: c => c.sessions, s: c => c.sessions }, { h: 'Attendance', v: c => meter(c.present, c.held), s: c => (c.held ? c.present / c.held : null) }, { h: `Below ${min}%`, v: c => (c.held ? many(c.low, 'student') : ''), s: c => c.low },
-      { h: '', r: 1, v: c => (c.sessions ? el('a.btn.small', { href: `/api/classrooms/${c.id}/csv`, download: true, 'aria-label': `Download attendance for ${c.name}` }, { svg: 'down' }, 'Download attendance') : '') }] });
+    const sum = k => o.classes.reduce((n, c) => n + c[k], 0), num = (n, t) => el('div', el('b.num', n), el('span', t)), on = c => o.sessions.find(s => !s.ended_at && s.classroom === c.id), several = o.classes.length > 1;
+    // One card for each class: how it is going, its last sessions as bars, and its download.
+    const card = c => {
+      const l = on(c), open = '#class=' + c.id;
+      return el('article.cl', { onclick: e => e.target.closest('a,button') || go(open.slice(1)) },
+        el('header', el('h3', el('a', { href: open }, c.name)), el('p', l ? [dot(), ` Taking attendance now, ${l.present} of ${l.total}`] : [c.batch, many(c.students, 'student')].filter(Boolean).join(', '))),
+        c.sessions ? el('div.how-far', el('div', el('b.num' + (below(c.present, c.held) ? '.low' : ''), share(c.present, c.held) || '–'), el('span', 'attendance')),
+          c.recent.length > 1 && el('div.mini-bars', { role: 'group', 'aria-label': 'Attendance in the last sessions' }, c.recent.map(s => { const t = `${day(s.started_at)}: ${s.present} of ${s.total} present`; return el('a', { href: '#lecture=' + s.id, title: t, 'aria-label': t }, el('i', { style: `height:${Math.max(6, 100 * s.present / (s.total || 1))}%` })); }))) : el('p.none', c.students ? 'No sessions yet.' : 'No students yet.'),
+        c.sessions ? el('footer', el('span', el('b', c.sessions), c.sessions === 1 ? ' session' : ' sessions'), el('span' + (c.low ? '.low' : ''), el('b', c.low), ` below ${min}%`), el('a.btn', { href: `/api/classrooms/${c.id}/csv`, download: true, 'aria-label': `Download attendance for ${c.name}` }, { svg: 'down' }, 'Download attendance'))
+          : el('footer', c.students ? el('a.btn.soft', { href: open }, 'Open class') : el('button.btn', { type: 'button', onclick: () => add({ ...c, students: [] }) }, 'Add students')));
+    };
     const row = (href, a, b, end, click) => el('a.li', { href, onclick: click }, el('span', el('b', a), el('small', b)), end, { svg: 'right' });
+    const near = d => { const k = x => new Date(x).toDateString(), n = new Date(); if (k(d) === k(n)) return 'Today'; n.setDate(n.getDate() - 1); return k(d) === k(n) ? 'Yesterday' : day(d); };
     main.replaceChildren(el('div.title', el('div', el('h1', 'Welcome, ' + me.name), el('p.mut', when(Date.now(), { weekday: 'long', day: 'numeric', month: 'long' })))),
-      el('div.nums', num(pct(sum('present'), sum('held')) || '–', 'Overall attendance'), num(o.students, `Student${o.students === 1 ? '' : 's'} in ${o.classes.length + (o.classes.length === 1 ? ' class' : ' classes')}`), num(sum('sessions'), sum('sessions') === 1 ? 'Session held' : 'Sessions held'), num(o.low, `Below ${min}%`)),
-      el('h2.sec', 'Attendance by class'), ...t.body,
-      o.sessions.length ? el('div.duo', el('section', el('h2.sec', 'Latest sessions'), o.sessions.map(s => row('#lecture=' + s.id, s.class, s.ended_at ? `${nameOf(s)}, ${day(s.started_at)}, ${time(s.started_at)}` : [dot(), ' Running now'], el('em', `${s.present} of ${s.total}`)))),
-        el('section', el('h2.sec', 'Lowest attendance'), o.lowest.length ? o.lowest.map(p => row('#class=' + p.classroom, p.name, `${p.roll}, ${o.classes.find(c => c.id === p.classroom).name}`, el('em.low', exact(p.present, p.held)), () => { want = { view: 'students', show: 'low' }; })) : el('p.mut', `Nobody is below ${min}%.`))) : '');
+      // With one class, its card already says all of this.
+      several ? el('div.nums', num(pct(sum('present'), sum('held')) || '–', 'Overall attendance'), num(o.students, `Student${o.students === 1 ? '' : 's'} in ${o.classes.length} classes`), num(sum('sessions'), sum('sessions') === 1 ? 'Session held' : 'Sessions held'), num(o.low, `Below ${min}%`)) : '',
+      el('h2.sec', several ? 'Your classes' : 'Your class'), el('div.cls' + (several ? '' : '.one'), o.classes.map(card)),
+      o.sessions.length ? el('div.duo' + (o.lowest.length ? '' : '.one'), el('section', el('h2.sec', 'Latest sessions'), o.sessions.map(s => { const t = `${near(s.started_at)}, ${time(s.started_at)}`; return row('#lecture=' + s.id, several ? s.class : nameOf(s), s.ended_at ? (several ? `${nameOf(s)}, ${t}` : t) : [dot(), ' Running now'], el('em', `${s.present} of ${s.total}`)); })),
+        o.lowest.length > 0 && el('section', el('h2.sec', 'Lowest attendance'), o.lowest.map(p => row('#class=' + p.classroom, p.name, several ? `${p.roll}, ${o.classes.find(c => c.id === p.classroom).name}` : p.roll, el('em.low', exact(p.present, p.held)), () => { want = { view: 'students', show: 'low' }; })))) : '');
     const was = JSON.stringify(o); watch = setInterval(async () => { if (document.hidden) return; try { const n = JSON.stringify(await api('/overview')); if (location.hash === hash && n !== was) route(); } catch {} }, o.sessions.some(s => !s.ended_at) ? 5000 : 20000);
   }
 
@@ -178,8 +187,8 @@
 
   /* Create a class, then add its students */
   async function create() {
-    const name = el('input.field', { maxlength: 80, placeholder: 'DSA 2nd Year', 'aria-label': 'Class name' });
-    const c = await ask('New class', el('div', { style: 'margin-top:1.2rem' }, el('label.lab', 'Name', name), el('p.mut', { style: 'margin-top:.7rem' }, 'Only you and the admins can see it. Next, you add its students.'), err()), [{ text: 'Cancel', kind: 'soft' }, { text: 'Create', run: async () => {
+    const name = el('input.field', { maxlength: 80, placeholder: 'Class name, such as DSA 2nd Year', 'aria-label': 'Class name', autocomplete: 'off' });
+    const c = await ask('New class', el('div', el('p.mut', { style: 'margin:.6rem 0 1.2rem' }, 'Make one for each subject. Next, you add its students.'), name, err()), [{ text: 'Cancel', kind: 'soft' }, { text: 'Create', run: async () => {
       if (!name.value.trim()) throw new Error('Give the class a name.');
       return api('/classrooms', { body: { name: name.value, students: [] } });
     } }]);
@@ -235,6 +244,13 @@
     if (!r) return; toast(r.signed_out ? `Password saved, and ${many(r.signed_out, 'PC')} signed out` : 'Projector password saved');
     await code().catch(() => {}); if ($('.how')) route();
   }
+  /* The walkthrough opens by itself on a professor's first visit, on a laptop, until it is finished or skipped.
+     Its files are only fetched for that, or when How it works is pressed. */
+  let shown = false, files; const wide = matchMedia('(min-width:861px)'), unseen = () => wide.matches && NT.saved('nt-tour') !== 'done';
+  const load = n => new Promise((ok, no) => { n.onload = ok; n.onerror = () => { n.remove(); no(new Error("The walkthrough didn't load. Check the internet and try again.")); }; document.head.append(n); });
+  const tour = () => (files ||= Promise.all([load(el('link', { rel: 'stylesheet', href: '/css/tour.css' })), load(el('script', { src: '/js/example.js' })).then(() => load(el('script', { src: '/js/tour.js' })))]).catch(e => { files = null; throw e; }));
+  const guide = async from => { await tour(); Tour.open({ me, has: () => ({ classes: rooms.length > 0, password: !!pc.set }), home: async () => { if (!location.hash) return; location.hash = ''; for (let i = 0; i < 40 && !$('#side').classList.contains('at-home'); i++) await new Promise(r => setTimeout(r, 25)); } }, from); };
+  $('#guide i').innerHTML = icon('cap'); $('#guide').onclick = () => { shown = true; guide(0).catch(x => toast(x.message)); };
   /* Side panel */
   const shutDrawer = () => { $('#side').classList.remove('open'); $('#burger').setAttribute('aria-expanded', 'false'); };
   $('#burger').innerHTML = icon('menu'); $('#burger').onclick = () => $('#burger').setAttribute('aria-expanded', String($('#side').classList.toggle('open')));
@@ -242,5 +258,5 @@
   $('#out').onclick = async () => { await api('/logout', { method: 'POST' }).catch(() => {}); location.replace('/'); };
   window.onhashchange = route;
   const booted = NT.loading(main);
-  api('/me').then(({ user }) => { booted(); if (user?.role !== 'professor') return location.replace('/'); me = user; $('#me').textContent = me.name; $('#me').title = me.email; known = code().catch(() => {}); route(); setInterval(() => { if (!document.hidden) { code().catch(() => {}); side().catch(() => {}); } }, 20000); }, x => { booted(); main.replaceChildren(NT.nothing('x', "Can't connect", x.message, el('button.btn', { onclick: () => location.reload() }, 'Try again'))); });
+  api('/me').then(({ user }) => { booted(); if (user?.role !== 'professor') return location.replace('/'); me = user; $('#me').textContent = me.name; $('#me').title = me.email; known = code().catch(() => {}); if (unseen()) tour().catch(() => {}); route(); setInterval(() => { if (!document.hidden) { code().catch(() => {}); side().catch(() => {}); } }, 20000); }, x => { booted(); main.replaceChildren(NT.nothing('x', "Can't connect", x.message, el('button.btn', { onclick: () => location.reload() }, 'Try again'))); });
 })();

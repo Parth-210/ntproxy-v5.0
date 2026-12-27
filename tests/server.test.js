@@ -92,6 +92,9 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     // A computer cannot be a student, even with a phone's sign-in.
     const lap = browser('Windows NT'); Object.assign(lap.jar, people[0].b.jar); assert.equal((await lap('/scan', scan(live))).data.code, 'phone'); assert.equal((await ok(lap('/me'))).user, null); assert.equal((await lap('/my/classes')).status, 401);
     assert.match(await fetch(base.replace('/api', '/S'), { headers: { 'user-agent': 'Android Mobile' } }).then(r => r.text()), /scan\.js/, 'the capital link in the QR opens the scan page');
+    // The practice screen answers every request itself, before anything else on the page runs. Only our own pages may show it, and no other page may be shown inside one.
+    const drill = await fetch(base.replace('/api', '/practice')), html = await drill.text(); assert.match(html, /<script src="\/js\/example\.js"><\/script><script src="\/js\/practice\.js"><\/script><script src="\/js\/common\.js">/); assert.match(drill.headers.get('content-security-policy'), /frame-ancestors 'self'/); assert.equal(drill.headers.get('x-frame-options'), 'SAMEORIGIN');
+    for (const p of ['/projector', '/professor', '/']) { const r = await fetch(base.replace('/api', p)); assert.match(r.headers.get('content-security-policy'), /frame-ancestors 'none'/); assert.equal(r.headers.get('x-frame-options'), 'DENY'); }
     const page = ua => fetch(base.replace('/api', '/student'), { headers: { 'user-agent': ua } }).then(r => r.text()); assert.match(await page('Windows NT'), /Open this on your phone/); assert.doesNotMatch(await page(UA), /Open this on your phone/);
     const old = { code: qr.code(live, qr.step(Date.now()) - 6) }; assert.equal((await people[0].b('/scan', old)).status, 410);
   });
@@ -261,6 +264,7 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     for (const c of o.classes) {
       const p = await ok(prof('/classrooms/' + c.id)), low = p.students.filter(s => 100 * s.present < o.min * s.held); p.students.forEach(s => everyone.add(s.roll)); low.forEach(s => short.add(s.roll));
       assert.deepEqual([c.students, c.held, c.present, c.low, c.sessions, c.batch], [p.students.length, sum(p.students, 'held'), sum(p.students, 'present'), low.length, p.sessions.filter(s => s.counted).length, p.batch]);
+      assert.deepEqual(c.recent.map(s => [s.id, s.present, s.total]), p.sessions.filter(s => s.counted).slice(0, 10).reverse().map(s => [s.id, s.present, s.total]), 'the small chart shows the last counted sessions, oldest first');
       for (const s of p.students) assert.equal(s.joined, !!s.passkey_at);
       for (const s of p.sessions) assert.equal((await ok(prof('/sessions/' + s.id))).nth, p.sessions.length - p.sessions.indexOf(s), 'a session has the same number everywhere');
       for (const s of o.sessions.filter(s => s.classroom === c.id)) { const x = p.sessions.find(x => x.id === s.id); assert.deepEqual([s.nth, s.total, s.present], [p.sessions.length - p.sessions.indexOf(x), x.total, x.present]); }

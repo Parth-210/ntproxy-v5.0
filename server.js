@@ -1,4 +1,4 @@
-const path = require('path');
+const path = require('path'), fs = require('fs');
 require('dotenv').config({ path: path.join(__dirname, '.env'), quiet: true });
 const express = require('express');
 const db = require('./lib/db');
@@ -32,6 +32,12 @@ function build() {
   app.use((req, res, next) => { if (req.path === '/S') req.url = '/s' + req.url.slice(2); next(); });
   // On a computer, the student pages only say to open them on a phone.
   app.get(['/student', '/student.html', '/s', '/s.html'], (req, res, next) => (device.isMobileDevice(req) ? next() : res.set({ 'Cache-Control': 'no-store', Vary: 'User-Agent, Sec-CH-UA-Platform, Sec-CH-UA-Mobile' }).sendFile(path.join(__dirname, 'public', 'phone.html'))));
+  // The walkthrough's practice screen: the real projector page, with a pretend server in the browser in front of it.
+  // It is the only page that may be shown inside another, and only inside our own.
+  let drill; app.get('/practice', (req, res) => {
+    drill ||= fs.readFileSync(path.join(__dirname, 'public', 'projector.html'), 'utf8').replace('<script src="/js/common.js">', '<script src="/js/example.js"></script><script src="/js/practice.js"></script>$&');
+    res.set({ 'Cache-Control': 'no-cache', 'X-Frame-Options': 'SAMEORIGIN', 'Content-Security-Policy': res.get('Content-Security-Policy').replace("frame-ancestors 'none'", "frame-ancestors 'self'") }).type('html').send(drill);
+  });
   let site; app.get('/site-qr.svg', (req, res, next) => { (site ||= QR.toString(origin + '/', { type: 'svg', margin: 0, errorCorrectionLevel: 'M' })).then(x => res.type('svg').set('Cache-Control', 'public, max-age=86400').send(x), next); });
   // Pages hold no private data; everything comes from the API, which checks who is asking.
   app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'], setHeaders: res => res.set('Cache-Control', 'no-cache') }));

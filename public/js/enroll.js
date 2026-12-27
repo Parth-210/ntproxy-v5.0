@@ -10,6 +10,16 @@ const Enroll = (() => {
     return want.length ? students.filter(s => { const n = +(/(\d+)$/.exec(s.roll) || [])[1]; return want.some(([a, b]) => n >= a && n <= b); }) : null;
   }
 
+  // The sentence and the steps professors see here and in the walkthrough.
+  const BEST = 'A CSV file is the best, hassle-free way to enroll all the students of a class.', WAY = [['Excel', 'File', 'Save As', 'CSV (Comma delimited)'], ['Google Sheets', 'File', 'Download', 'Comma Separated Values']]; let app = 0;
+  function howTo() {
+    const way = el('span'), seg = el('div.seg', { role: 'group', 'aria-label': 'Where your sheet is' }), draw = () => {
+      seg.replaceChildren(...WAY.map(([t], i) => el('button', { type: 'button', 'aria-pressed': String(i === app), onclick: () => { app = i; draw(); seg.children[i].focus(); } }, t)));
+      way.replaceChildren(...WAY[app].slice(1).flatMap((x, i) => [i ? '  →  ' : '', el('b', x)]));
+    }; draw();
+    return el('div.csvhow', seg, way);
+  }
+
   async function open(c) {
     let how = 'csv', step = 1, got = null, drop = false; const picked = new Set(); let college = null;
     const box = el('div.enroll'), err = el('p.err', { role: 'alert' }), here = new Set(c.students.map(s => s.roll));
@@ -32,7 +42,7 @@ const Enroll = (() => {
           ...(add.length ? review(add) : []), gone.length ? el('label.check', sweep, el('span', `Also remove the ${many(gone.length, 'student')} here who ${gone.length === 1 ? 'is' : 'are'} not in this file`)) : '', err); return done();
       }
       const pick = el('input', { type: 'file', accept: '.csv,text/csv,text/plain', hidden: true }), btn = el('button.btn.soft', { type: 'button', onclick: () => pick.click() }, 'Choose file');
-      const area = el('div.drop', el('span.badge', { svg: 'down' }), el('p', el('b', 'Drop your class list here')), el('p.mut', 'A CSV with a roll number column. Every roll number is checked against the college list before anything is added.'), btn, pick);
+      const area = el('div.drop', el('span.badge', { svg: 'down' }), el('p', el('b', 'Drop your class list here')), el('p.mut', 'Use the student sheet you get for this subject, saved as a CSV. Every roll number is checked against the college list before anything is added.'), btn, pick);
       const read = async f => {
         err.textContent = ''; if (!f) return;
         if (/\.xlsx?$/i.test(f.name)) { err.textContent = 'This is an Excel file. In Excel, choose Save As, pick CSV, then upload that file.'; return; }
@@ -41,7 +51,7 @@ const Enroll = (() => {
       };
       pick.onchange = () => { read(pick.files[0]); pick.value = ''; };
       area.ondragover = e => { e.preventDefault(); area.classList.add('over'); }; area.ondragleave = () => area.classList.remove('over'); area.ondrop = e => { e.preventDefault(); area.classList.remove('over'); read(e.dataTransfer.files[0]); };
-      box.replaceChildren(seg, area, err); label('Add students', false);
+      box.replaceChildren(seg, el('p.best', BEST), area, howTo(), err); label('Add students', false);
     }
 
     let batch = '';
@@ -78,5 +88,5 @@ const Enroll = (() => {
     if (r) toast(r.removed ? `${many(r.added, 'student')} added, ${r.removed} removed` : `${many(r.added, 'student')} added`);
     return r;
   }
-  return { open, range };
+  return { open, range, howTo, BEST };
 })();

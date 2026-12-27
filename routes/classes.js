@@ -51,16 +51,19 @@ async function records(where, v) {
 // The home page: every classroom in numbers, the latest sessions, and who comes least.
 r.get('/overview', need('professor'), h(async req => {
   const mine = 'c.professor_id = $1 AND c.archived_at IS NULL', me = [req.user.id];
-  const [rooms, people, mix, sessions] = await Promise.all([
+  const [rooms, people, mix, sessions, recent] = await Promise.all([
     q(`SELECT c.id, c.name, (SELECT count(*)::int FROM sessions s WHERE s.classroom_id = c.id AND ${counted}) AS sessions FROM classrooms c WHERE ${mine} ORDER BY c.name`, me),
     records(mine, me), groups(mine, me),
     q(`SELECT l.id, l.name, l.started_at, l.ended_at, l.classroom, l.class, l.nth, n.total, n.present FROM (SELECT s.id, s.name, s.started_at, s.ended_at, c.id AS classroom, c.name AS class, row_number() OVER (PARTITION BY c.id ORDER BY s.started_at, s.id)::int AS nth
       FROM sessions s JOIN classrooms c ON c.id = s.classroom_id WHERE ${mine} ORDER BY s.ended_at IS NULL DESC, s.started_at DESC LIMIT 4) l,
-      LATERAL (SELECT count(*)::int AS total, count(*) FILTER (WHERE a.present)::int AS present FROM attendance a WHERE a.session_id = l.id) n ORDER BY l.ended_at IS NULL DESC, l.started_at DESC`, me)
+      LATERAL (SELECT count(*)::int AS total, count(*) FILTER (WHERE a.present)::int AS present FROM attendance a WHERE a.session_id = l.id) n ORDER BY l.ended_at IS NULL DESC, l.started_at DESC`, me),
+    // The last sessions of each class, for its small chart.
+    q(`SELECT l.classroom, l.id, l.started_at, n.total, n.present FROM (SELECT c.id AS classroom, s.id, s.started_at FROM classrooms c, LATERAL (SELECT s.id, s.started_at FROM sessions s WHERE s.classroom_id = c.id AND ${counted} ORDER BY s.started_at DESC LIMIT 10) s WHERE ${mine}) l,
+      LATERAL (SELECT count(*)::int AS total, count(*) FILTER (WHERE a.present)::int AS present FROM attendance a WHERE a.session_id = l.id) n ORDER BY l.started_at`, me)
   ]);
   const low = people.filter(p => 100 * p.present < min * p.held), add = (l, k) => l.reduce((n, p) => n + p[k], 0);
   return { min, students: new Set(people.map(p => p.roll)).size, low: new Set(low.map(p => p.roll)).size, sessions,
-    classes: rooms.map(c => { const l = people.filter(p => p.classroom === c.id); return { ...c, batch: blend(mix.filter(g => g.classroom === c.id)), students: l.length, held: add(l, 'held'), present: add(l, 'present'), low: low.filter(p => p.classroom === c.id).length }; }),
+    classes: rooms.map(c => { const l = people.filter(p => p.classroom === c.id); return { ...c, batch: blend(mix.filter(g => g.classroom === c.id)), students: l.length, held: add(l, 'held'), present: add(l, 'present'), low: low.filter(p => p.classroom === c.id).length, recent: recent.filter(s => s.classroom === c.id).map(({ classroom, ...s }) => s) }; }),
     lowest: low.sort((a, b) => a.present / a.held - b.present / b.held || b.held - a.held).slice(0, 4) };
 }));
 r.post('/classrooms', need('professor'), h(async req => {
