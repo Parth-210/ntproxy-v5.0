@@ -4,7 +4,7 @@
   const D = EXAMPLE, $ = s => document.querySelector(s), tell = what => parent.postMessage({ practice: what }, location.origin), id = '00000000-0000-4000-8000-000000000001';
   // It must not leave a trace on this computer either: only the light or dark choice is read.
   const theme = (() => { try { return localStorage.getItem('nt-theme'); } catch { return null; } })();
-  Object.defineProperty(window, 'localStorage', { value: { getItem: k => (k === 'nt-theme' ? theme : null), setItem() {}, removeItem() {} } });
+  for (const store of ['localStorage', 'sessionStorage']) Object.defineProperty(window, store, { value: { getItem: k => (k === 'nt-theme' ? theme : null), setItem() {}, removeItem() {} } });
 
   const came = D.students.filter((_, i) => !D.absent.includes(i)).map((s, i) => [(i * 8) % 21, s.roll]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
   const marks = new Map(); let live = false, began = 0, inn = false, told = false;

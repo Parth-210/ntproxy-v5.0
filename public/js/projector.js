@@ -11,7 +11,7 @@
   // The letters are hidden by styling, not by a password box, so this shared computer never offers to save a professor's password.
   const hide = (i, on) => { if (CSS.supports('-webkit-text-security', 'disc')) i.classList.toggle('dots', on); else i.type = on ? 'password' : 'text'; };
   const peek = on => { hide($('#code'), !on); $('#peek').setAttribute('aria-label', on ? 'Hide password' : 'Show password'); $('#peek').classList.toggle('on', on); };
-  function code(msg) { stop(); full(false); document.title = 'NTProxy projector'; show('p-code'); $('#code').value = ''; peek(false); $('#code-err').textContent = msg || ''; $('#code').focus(); }
+  function code(msg) { stop(); full(false); document.title = 'NTProxy Projector'; show('p-code'); desk(); $('#code').value = ''; peek(false); $('#code-err').textContent = msg || ''; $('#code').focus(); }
   $('#code-form').onsubmit = async e => {
     e.preventDefault(); const free = NT.spin($('#code-form .wide'));
     try { await api('/projector', { body: { password: $('#code').value } }); await choose(); }
@@ -28,6 +28,27 @@
     } }, box, err, b), el('button.link', { type: 'button', onclick: () => code() }, 'Use the password instead'));
   }
   $('#by-mail').onclick = () => mail();
+  /* On a classroom computer this page can be an app of its own, with an icon on the desktop and the taskbar. It opens here, on
+     the password. The browser asks by itself only after a while, so until then the button says where its own menu has it. */
+  const HERE = 'nt-projector-app', PINNED = 'nt-projector-pinned', app = matchMedia('(display-mode: standalone)'), edge = /Edg\//.test(navigator.userAgent);
+  const pc = !own && location.pathname === '/projector' && !/android|iphone|ipad|ipod/i.test(navigator.userAgent); let offer = null;
+  function desk() {
+    if (!pc) return; if (app.matches) saved(HERE, '1'); document.body.classList.toggle('in-app', app.matches);
+    $('#install').hidden = app.matches || !('onbeforeinstallprompt' in window) || saved(HERE) === '1'; $('#pin').hidden = !app.matches || saved(PINNED) === '1';
+  }
+  if (pc) {
+    document.head.append(el('link', { rel: 'manifest', href: '/projector.json' }));
+    $('#install').append(el('i', { svg: 'down' }), 'Install app');
+    $('#pin').append(el('i', { svg: 'screen' }), el('p', el('b', 'Keep it one click away'), 'Right-click the NTProxy icon on the taskbar, then choose Pin to taskbar.'), el('button.btn.soft', { type: 'button', onclick: () => { saved(PINNED, '1'); desk(); $('#code').focus(); } }, 'Done'));
+    // It is offered again only after the app was removed, so then the button comes back too.
+    addEventListener('beforeinstallprompt', e => { e.preventDefault(); offer = e; saved(HERE, null); desk(); });
+    addEventListener('appinstalled', () => { offer = null; saved(HERE, '1'); desk(); }); app.addEventListener('change', desk);
+    $('#install').onclick = async () => {
+      const menu = edge ? ['Press the three dots at the top right of Edge.', 'Choose More tools, then Apps.', 'Press Install NTProxy Projector, then Install.'] : ['Press the three dots at the top right of the browser.', 'Choose Cast, save and share.', 'Press Install page as app, then Install.'];
+      if (!offer) await NT.ask('Install the app', el('ol.steps', menu.map(t => el('li', el('span', t)))), [{ text: 'Got it' }]);
+      const o = offer; offer = null; if (o) try { await o.prompt(); await o.userChoice; } catch {} desk(); if (!$('#p-code').hidden) $('#code').focus();
+    };
+  }
   $('#peek').innerHTML = icon('eye'); $('#peek').onclick = () => { peek(!$('#peek').classList.contains('on')); $('#code').focus(); };
   $('#code').oninput = () => { $('#code-err').textContent = ''; };
 
@@ -37,6 +58,7 @@
     const [{ user }, rooms] = await Promise.all([api('/me'), api('/classrooms')]);
     if (!user) return code();
     saved('nt-projector', '1'); // only that this computer is a projector, never who used it
+    try { sessionStorage.setItem('nt-in', '1'); } catch {}
     $('#who').textContent = user.name;
     starting = false;
     $('#rooms').replaceChildren(...rooms.map((c, i) => el('button.room', { type: 'button', disabled: !c.students, onclick: e => begin(c, e.currentTarget), onfocus: e => pick(e.currentTarget), 'data-live': c.live ? '' : null },
@@ -422,6 +444,8 @@
       const { user } = await api('/me');
       if (!user) return code();
       if (user.session) return await open(user.session).catch(x => { if (x.offline) throw x; return leave('This session has ended.'); });
+      // Opened again, it asks for the password, so closing the window never leaves someone's classes open. A reload stays in.
+      let same = null; try { same = sessionStorage.getItem('nt-in'); } catch {} if (!same) return await leave();
       await choose();
     } catch (x) { if (x.offline) { code(x.message); setTimeout(() => location.reload(), 5000); } else if (own) location.replace('/'); else code(); }
   })();
