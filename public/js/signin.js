@@ -2,7 +2,7 @@
   const { api, el, $, saved } = NT, main = $('#main'), HOME = { student: '/student', professor: '/professor', admin: '/admin' };
   const phone = /android|iphone|ipad|ipod/i.test(navigator.userAgent);
   const logo = z => el('img.logo', { src: '/img/logo.svg', alt: '', width: z, height: z });
-  const trust = () => el('p.trust', 'Trusted by IIIT Surat', el('img', { src: '/img/iiit-surat.webp', alt: '', width: 14, height: 18 }));
+  const trust = () => el('p.trust', 'Trusted by', el('img', { src: '/img/iiit-surat.webp', alt: '', width: 18, height: 23 }), el('b', 'IIIT Surat'));
   const err = text => el('p.err', { role: 'alert', style: 'margin-top:.9rem' }, text);
   const round = n => el('span.done', { style: 'width:7rem;height:7rem;border-radius:99rem;background:var(--btn);color:var(--ac);display:inline-flex;align-items:center;justify-content:center' }, { svg: n });
   const link = (text, onclick) => el('button.link', { type: 'button', onclick }, text);

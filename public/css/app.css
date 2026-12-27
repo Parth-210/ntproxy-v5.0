@@ -37,8 +37,9 @@ dialog h2{font-size:1.5rem}.acts{display:flex;flex-wrap:wrap;gap:.6rem;justify-c
 .lock{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;text-align:center;padding:1.25rem 1.75rem 2.5rem}
 .lock>.icon{align-self:flex-end}.lock main{margin:auto 0;width:100%;max-width:24.5rem}
 /* The college's logo, kept quiet under the name. It is navy, so dark mode shows it in one light colour. */
-.trust{display:flex;align-items:center;justify-content:center;gap:.35rem;margin-top:.4rem;font-size:.75rem;font-weight:500;color:var(--mut)}.trust img{flex:none;opacity:.85}:root[data-theme=dark] .trust img{filter:brightness(0) invert(1);opacity:.6}
+.trust{display:flex;align-items:center;justify-content:center;gap:.35rem;margin-top:.9rem;font-size:.875rem;font-weight:400;color:var(--mut)}.trust b{font-weight:600}.trust img{flex:none;opacity:.85}:root[data-theme=dark] .trust img{filter:brightness(0) invert(1);opacity:.6}
 .lock h1{font-size:2rem;margin-top:1.4rem}.wide>svg{width:1.5rem;flex:none}.lock .sub{font-size:1.0625rem;color:var(--mut);margin-top:.6rem;text-wrap:balance}
+.lock h1:has(+.trust){margin-top:1.75rem}.trust+form{margin-top:2.75rem}.lock .trust+.sub{margin-top:1.75rem}
 .logo{filter:drop-shadow(0 10px 20px rgba(0,16,26,.24));display:inline-block}
 .pill{display:flex;gap:.4rem;padding:.375rem .375rem .375rem 1.5rem;border-radius:99rem;margin-top:1.75rem;align-items:center}
 .pill input{flex:1;min-width:0;height:2.875rem;border:0;outline:0;background:none;font-size:1.0625rem}
