@@ -26,6 +26,8 @@ function build() {
   api.use(require('./routes/classes'));
   api.use((req, res) => res.status(404).json({ error: 'Not found.' }));
   app.use('/api', api);
+  // The QR's link is in capitals, and file names on the server are not.
+  app.use((req, res, next) => { if (req.path === '/S') req.url = '/s' + req.url.slice(2); next(); });
   // On a computer, the student pages only say to open them on a phone.
   app.get(['/student', '/student.html', '/s', '/s.html'], (req, res, next) => (device.isMobileDevice(req) ? next() : res.set({ 'Cache-Control': 'no-store', Vary: 'User-Agent, Sec-CH-UA-Platform, Sec-CH-UA-Mobile' }).sendFile(path.join(__dirname, 'public', 'phone.html'))));
   let site; app.get('/site-qr.svg', (req, res, next) => { (site ||= QR.toString(origin + '/', { type: 'svg', margin: 0, errorCorrectionLevel: 'M' })).then(x => res.type('svg').set('Cache-Control', 'public, max-age=86400').send(x), next); });

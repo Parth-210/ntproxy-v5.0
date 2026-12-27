@@ -76,6 +76,7 @@
     put(logo(88), el('h1', Install.title), el('p.sub', Install.why), Install.ios && Install.steps(), b, !Install.ios && link('Not now', later));
   }
 
-  const start = () => { if (!navigator.cookieEnabled) return put(Help.cookies()); const c = sent(); if (c) code(c); else if (phone && Passkey.works() && (saved('nt-pk') || navigator.standalone)) returning(); else email(); };
+  // A computer that has been used as a projector opens the projector login. /#login still opens this one.
+  const start = () => { if (!navigator.cookieEnabled) return put(Help.cookies()); if (!phone && saved('nt-projector') && location.hash !== '#login') return location.replace('/projector'); const c = sent(); if (c) code(c); else if (phone && Passkey.works() && (saved('nt-pk') || navigator.standalone)) returning(); else email(); };
   api('/me').then(({ user }) => { if (!user) start(); else if (user.kind === 'full') location.replace(HOME[user.role]); else user.next === 'register' ? setup() : returning(user.email); }, start);
 })();

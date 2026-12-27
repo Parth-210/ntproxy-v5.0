@@ -1,21 +1,22 @@
 <!doctype html><html lang="en" class="screen"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NTProxy projector</title><link rel="icon" href="/img/logo.svg"><link rel="stylesheet" href="/css/app.css"><link rel="stylesheet" href="/css/projector.css"><script src="/js/common.js"></script></head>
 <body>
 <div id="boot" aria-label="Loading"></div>
-<section id="p-code" class="lock" hidden><button class="icon" data-theme-switch></button><main>
-  <img class="logo" src="/img/logo.svg" alt="" width="116" height="116"><h1>Projector login</h1><p class="sub">Enter your projector password</p>
-  <form id="code-form"><div class="pwbox"><input id="code" class="field code pw" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="64" aria-label="Projector password"><button type="button" class="icon" id="peek" aria-label="Show password"></button></div><p id="code-err" class="err" role="alert" style="margin-top:.8rem"></p><button class="btn wide">Continue</button></form>
+<section id="p-code" class="lock" hidden><div class="corner"><a class="link" href="/#login">Normal login</a><button class="icon" data-theme-switch></button></div><main>
+  <img class="logo" src="/img/logo.svg" alt="" width="116" height="116"><h1>Projector login</h1>
+  <form id="code-form"><div class="pwbox"><input id="code" class="field secret-in" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="64" placeholder="Projector password" aria-label="Projector password"><button type="button" class="icon" id="peek" aria-label="Show password"></button></div><p id="code-err" class="err" role="alert"></p><button class="btn wide">Continue</button></form>
   <button class="link" id="by-mail">Use an email code instead</button></main></section>
 <section id="p-mail" class="lock" hidden><button class="icon" data-theme-switch></button><main></main></section>
-<section id="p-choose" hidden><header class="bar"><img src="/img/logo.svg" alt="" width="30" height="30"><b><span class="name"><span class="nt">NT</span>Proxy</span></b><span id="who" class="mut"></span><span class="grow"></span><button class="link" id="leave">Sign out</button><button class="icon" data-theme-switch></button></header>
-  <h1>Choose a classroom</h1><div id="rooms"></div></section>
+<section id="p-choose" hidden><header class="bar"><img src="/img/logo.svg" alt="" width="30" height="30"><b><span class="name"><span class="nt">NT</span>Proxy</span></b><span id="who" class="mut"></span><span class="grow"></span><button class="link" id="leave">Log out</button><button class="icon" data-theme-switch></button></header>
+  <main><h1>Choose a classroom</h1><div id="rooms"></div><div id="room-keys" class="keys"></div></main></section>
 <section id="p-live" hidden>
-  <div id="qr-box"><div><canvas id="qr" role="img" aria-label="QR code to mark attendance"></canvas><div id="qr-msg" hidden><p></p><button class="btn">Open for 5 more minutes</button></div></div></div>
-  <header class="bar"><img src="/img/logo.svg" alt="" width="30" height="30"><b id="l-class"></b><span id="l-prof" class="mut"></span><span class="grow"></span><span id="save" role="status"></span><span id="clock"></span><button class="icon" id="full" aria-label="Full screen"></button><button class="icon" data-theme-switch></button></header>
+  <div id="qr-box"><div><canvas id="qr" role="img" aria-label="QR code to mark attendance"></canvas><div id="qr-msg" hidden><p></p><button class="btn">Open for 5 more minutes</button><small role="timer"></small></div></div></div>
   <div class="side">
-    <div class="panel count"><div class="top"><div class="big"><strong id="n" class="num">0</strong><span class="mut">of <span id="of"></span> present</span></div><button class="btn soft" id="end">End session</button></div><div class="meter"><i id="fill"></i></div>
-      <p class="how">Scan with your phone camera</p><div class="left"><span class="num" id="left"></span><button class="btn soft" id="more">Add 5 minutes</button></div></div>
-    <div class="panel spot"><div id="look"><label for="type" id="s-ic"></label><input id="type" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Type a roll number" aria-label="Roll number"><button class="btn soft" id="missing"></button></div><div id="out" aria-live="polite"><div id="pick"></div><div id="recent"></div></div><div id="keys"></div></div>
-    <div class="panel scans"><h2>Scanned <span id="sn" class="mut num"></span></h2><div id="feed" tabindex="0" role="list" aria-label="Students who scanned"></div></div>
+    <div class="head"><b id="l-class"></b><button class="btn soft" id="end"></button></div>
+    <div class="tiles"><div class="tile"><strong id="n" class="num">0</strong><span>of <span id="of"></span> present</span><div class="meter"><i id="fill"></i></div></div>
+      <div class="tile" id="clock"><i class="heat"></i><strong id="left" class="num"></strong><span id="left-say">left to scan</span><button class="btn soft" id="more" hidden>+5 min</button><div class="meter"><i id="run"></i></div></div></div>
+    <div class="low"><div class="find"><label for="type" id="s-ic"></label><input id="type" class="num" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Type a roll number" aria-label="Roll number"></div>
+      <div id="out"><div id="pick" aria-live="polite"></div><div id="miss" role="group" aria-label="Unmarked students in roll number order"></div><div id="bye" role="timer" hidden></div></div><button id="back" type="button" disabled></button><div id="ask" role="dialog" hidden></div></div>
+    <div id="tools"><button class="icon" id="full" aria-label="Full screen"></button><button class="icon" data-theme-switch></button></div>
   </div></section>
-<section id="p-ended" class="lock" hidden><button class="icon" data-theme-switch></button><main><div class="done" id="tick"></div><h1>Attendance saved</h1><p class="sub" id="e-what"></p><div class="panel totals"><div><strong id="e-p"></strong><span class="mut">Present</span></div><div><strong id="e-a"></strong><span class="mut">Absent</span></div></div><p class="sub num" id="e-out" role="timer"></p><div id="e-acts"></div></main></section>
+<section id="p-ended" class="lock" hidden><main><div class="done" id="tick"></div><h1 id="e-what"></h1><p id="e-n"></p><p class="sub num" id="e-out" role="timer"></p><div id="e-acts" hidden></div></main></section>
 <script src="/js/code.js"></script><script src="/js/marking.js"></script><script src="/js/projector.js"></script></body></html>

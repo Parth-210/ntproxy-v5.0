@@ -158,7 +158,7 @@
     const since = Date.now(), stuck = setInterval(() => { if (mine.off) return clearInterval(stuck); if (mine.need && Date.now() - since > 12e3) { clearInterval(stuck); box.append(el('button.cant', { onclick: () => { v.pause(); stop(); trouble(); } }, "Can't scan?")); } }, 1000);
     let hide; const warn = t => { if (note.textContent !== t) note.textContent = t; note.hidden = false; clearTimeout(hide); hide = setTimeout(() => { note.hidden = true; }, 3000); }; mine.warn = warn;
     while (!mine.off) {
-      const t = v.readyState >= 2 && await read(v, z.by, z.harsh && ++tries % 2).catch(() => null), m = t && t.startsWith(location.origin) && /\/s#([\w-]{22}\.[\w-]{12})$/.exec(t);
+      const t = v.readyState >= 2 && await read(v, z.by, z.harsh && ++tries % 2).catch(() => null), m = t && t.startsWith(location.origin.toUpperCase() + '/S#') && /#([0-9A-Z]{35})$/.exec(t);
       // Any other QR code stops the scan and shows what is in it. One that was just closed is left alone until it is out of the picture.
       if (t && !m) { if (t !== closed.text || performance.now() - closed.at > 1200) { v.pause(); stop(); return other(t); } closed.at = performance.now(); }
       // The code on the screen changes all the time, so one that comes back is a photo of it.

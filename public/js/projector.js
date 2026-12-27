@@ -1,5 +1,5 @@
 (() => {
-  const { api, el, icon, $, ask, toast, saved } = NT;
+  const { api, el, icon, $, toast, saved } = NT, calm = matchMedia('(prefers-reduced-motion:reduce)');
   // /projector uses the classroom PC's password sign-in. /projector#<lecture> is the
   // same screen opened from the professor's own sign-in.
   const own = /^#[0-9a-f-]{36}$/i.test(location.hash) ? location.hash.slice(1) : null;
@@ -8,7 +8,10 @@
   const show = id => { clearInterval(timer); document.querySelectorAll('body>section').forEach(s => { s.hidden = s.id !== id; if (s.id === id) $('#boot')?.remove(); }); };
 
   /* Password */
-  function code(msg) { stop(); document.querySelector('dialog')?.close(); document.title = 'NTProxy projector'; show('p-code'); $('#code').value = ''; $('#code-err').textContent = msg || ''; $('#code').focus(); }
+  // The letters are hidden by styling, not by a password box, so this shared computer never offers to save a professor's password.
+  const hide = (i, on) => { if (CSS.supports('-webkit-text-security', 'disc')) i.classList.toggle('dots', on); else i.type = on ? 'password' : 'text'; };
+  const peek = on => { hide($('#code'), !on); $('#peek').setAttribute('aria-label', on ? 'Hide password' : 'Show password'); $('#peek').classList.toggle('on', on); };
+  function code(msg) { stop(); full(false); document.title = 'NTProxy projector'; show('p-code'); $('#code').value = ''; peek(false); $('#code-err').textContent = msg || ''; $('#code').focus(); }
   $('#code-form').onsubmit = async e => {
     e.preventDefault(); const free = NT.spin($('#code-form .wide'));
     try { await api('/projector', { body: { password: $('#code').value } }); await choose(); }
@@ -25,7 +28,7 @@
     } }, box, err, b), el('button.link', { type: 'button', onclick: () => code() }, 'Use the password instead'));
   }
   $('#by-mail').onclick = () => mail();
-  $('#peek').innerHTML = icon('eye'); $('#peek').onclick = () => { const i = $('#code'), on = i.type === 'password'; i.type = on ? 'text' : 'password'; $('#peek').setAttribute('aria-label', on ? 'Hide password' : 'Show password'); i.focus(); };
+  $('#peek').innerHTML = icon('eye'); $('#peek').onclick = () => { peek(!$('#peek').classList.contains('on')); $('#code').focus(); };
   $('#code').oninput = () => { $('#code-err').textContent = ''; };
 
   /* Choose */
@@ -33,37 +36,83 @@
     stop();
     const [{ user }, rooms] = await Promise.all([api('/me'), api('/classrooms')]);
     if (!user) return code();
+    saved('nt-projector', '1'); // only that this computer is a projector, never who used it
     $('#who').textContent = user.name;
-    $('#rooms').replaceChildren(...rooms.map(c => el('button.room.panel', { onclick: e => begin(c, e.currentTarget), disabled: !c.students }, el('span', el('b', c.name), c.live ? el('span.live.mut', el('i.dot.on'), 'Running now. Press to continue') : el('span.mut', c.students ? `${c.students} students${c.last ? `, last session ${NT.when(c.last, { weekday: 'short', day: 'numeric', month: 'short' })}` : ', no sessions yet'}` : 'No students yet')), el('span.go', { svg: 'right' }))));
-    if (!rooms.length) $('#rooms').append(el('p.mut', { style: 'font-size:1.6rem;text-align:center;grid-column:1/-1' }, 'No classrooms yet. Create one on your own computer or phone, then come back.'));
-    show('p-choose'); $('#rooms button')?.focus();
-    // Nobody stays signed in on a shared PC. The server ends it at the same moment.
-    timer = setTimeout(() => leave('Signed out because nobody used this screen.'), user.left);
+    starting = false;
+    $('#rooms').replaceChildren(...rooms.map((c, i) => el('button.room', { type: 'button', disabled: !c.students, onclick: e => begin(c, e.currentTarget), onfocus: e => pick(e.currentTarget), 'data-live': c.live ? '' : null },
+      i < 9 ? el('kbd', String(i + 1)) : el('i'), el('span.what', el('b', c.name), el('span', c.last ? 'Last session ' + NT.when(c.last, { weekday: 'short', day: 'numeric', month: 'short' }) : 'No sessions yet')),
+      c.live ? el('span.live', el('i.dot.on'), 'Running now') : el('span', c.students ? `${c.students} ${c.students === 1 ? 'student' : 'students'}` : 'No students yet'), el('span.go', { svg: 'right' }))));
+    if (!rooms.length) $('#rooms').append(el('p.mut', 'No classrooms yet. Create one on your own computer or phone, then come back.'));
+    $('#room-keys').replaceChildren(); used = told = Date.now(); show('p-choose'); shownAt = performance.now();
+    const first = $('#rooms [data-live]') || ready()[0]; first?.focus(); first?.scrollIntoView({ block: 'nearest' });
   }
-  async function begin(c, b) { const free = NT.spin(b); try { await open((await api(`/classrooms/${c.id}/start`, { method: 'POST' })).session); } catch (x) { toast(x.message); free(); } }
-  const leave = async msg => { stop(); await api('/logout', { method: 'POST' }).catch(() => {}); code(msg); };
+  // One class is always chosen. The arrows move it, Enter starts it, and its number starts it straight away.
+  let starting = false, shownAt = 0; const ready = () => [...document.querySelectorAll('#rooms .room:not(:disabled)')];
+  function pick(b) {
+    $('#rooms .on')?.classList.remove('on'); b.classList.add('on');
+    const k = (key, text) => el('span', el('kbd', key), text); $('#room-keys').replaceChildren(...(ready().length > 1 ? [k('↑ ↓', 'Choose')] : []), k('Enter', 'live' in b.dataset ? 'Continue' : 'Start'));
+  }
+  document.addEventListener('keydown', e => {
+    if ($('#p-choose').hidden || e.ctrlKey || e.metaKey || e.altKey) return;
+    const all = ready(), on = $('#rooms .on'), step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (step && all.length) { e.preventDefault(); const b = all[(all.indexOf(on) + step + all.length) % all.length]; b.focus(); b.scrollIntoView({ block: 'nearest' }); }
+    else if (e.key === 'Enter' && !e.target.closest?.('.bar button')) { e.preventDefault(); if (!e.repeat) on?.click(); }
+    else if (/^[1-9]$/.test(e.key) && !e.repeat) { const b = $('#rooms').children[e.key - 1]; if (b?.matches('.room:not(:disabled)')) { b.focus(); b.click(); } }
+  });
+  // The Enter that sent the password must never also start a class, and two presses must never start two.
+  async function begin(c, b) {
+    if (starting || performance.now() - shownAt < 500) return; starting = true; full(true); const free = NT.spin(b);
+    try { await open((await api(`/classrooms/${c.id}/start`, { method: 'POST' })).session); }
+    catch (x) { if (x.status === 401) return leave('Please log in again.'); toast(x.message); free(); b.focus(); } finally { starting = false; }
+  }
+  const out = () => api('/logout', { method: 'POST' }).catch(() => {});
+  const leave = async msg => { stop(); await out(); code(msg); };
   $('#leave').onclick = () => leave();
+
+  // Outside a class, 5 minutes without a key, a press or the mouse logs this computer out, and clears anything left typed.
+  const IDLE = 5 * 60e3; let used = Date.now(), told = 0;
+  for (const k of ['keydown', 'pointerdown', 'pointermove']) document.addEventListener(k, () => {
+    idle(); used = Date.now(); if (own || L || $('#p-choose').hidden || used - told < 60e3) return;
+    told = used; api('/stay', { method: 'POST' }).catch(x => { if (x.status === 401) leave('Please log in again.'); });
+  }, true);
+  function idle() {
+    if (own || L) return used = Date.now(); if (Date.now() - used < IDLE) return; used = Date.now();
+    if (!$('#p-choose').hidden) leave('Logged out after 5 minutes without use.'); else if (!$('#p-mail').hidden || !$('#p-code').hidden && $('#code').value) code();
+  }
+  setInterval(idle, 2000); document.addEventListener('visibilitychange', idle);
 
   /* Lecture */
   const store = id => 'nt-unsaved-' + id;
   async function open(id) {
     const s = await api('/sessions/' + id);
-    if (s.ended_at) return own ? location.replace('/professor#lecture=' + id) : choose();
-    let waiting = []; try { waiting = JSON.parse(saved(store(id))) || []; } catch {}
-    L = { ...s, codes: [], next: 0, closesAt: null, sent: 0, acked: 0, offline: false };
+    if (s.ended_at) return own ? location.replace('/professor#lecture=' + id) : leave('This session has ended.');
+    let waiting = []; try { const x = JSON.parse(saved(store(id))); if (Array.isArray(x)) waiting = x.filter(m => m?.id && m.roll && m.show); } catch {}
+    L = { ...s, codes: [], next: 0, closesAt: null, acked: 0, added: 0, offline: false, hold: 0 };
     L.m = new Marking({ students: s.students, marks: s.marks, waiting, changed: draw });
-    $('#l-class').textContent = s.class; $('#l-prof').textContent = s.professor;
-    document.title = `${s.class} attendance`; fed = ''; show('p-live'); $('#type').value = ''; $('#type').focus(); draw();
+    $('#l-class').textContent = s.class; $('#end').textContent = own ? 'End session' : 'End session & log out'; grow = true; awake(true);
+    document.title = `${s.class} attendance`; show('p-live'); $('#type').value = ''; $('#type').focus(); draw();
     const me = L;
-    poll(me); frame(me); tick(me);
+    poll(me); frame(me);
   }
-  function stop() { if (L) L.dead = true; L = null; }
-  $('#more').onclick = async e => { const l = L, free = NT.spin(e.currentTarget); try { await api(`/sessions/${l.id}/extend`, { method: 'POST' }); toast('Scanning stays open 5 more minutes'); } catch (x) { toast(x.message); } finally { free(); T.focus(); } };
+  function stop() { if (L) L.dead = true; L = null; calling = place = over = null; shut?.(); awake(false); }
+  // The whole screen from the start, so the QR is as big as it can be. Esc then skips a number, and holding it leaves full screen.
+  const full = async on => { try { if (!on) return document.fullscreenElement && await document.exitFullscreen(); if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); await navigator.keyboard?.lock?.(['Escape']); } catch {} };
+  // A browser allows that only after a press, so a lecture opened by a link or a reload takes the screen at the first one.
+  let grow = false; for (const k of ['pointerup', 'keydown']) document.addEventListener(k, e => { if (!grow || !L || e.key === 'Escape') return; grow = false; if (!e.target.closest?.('#tools')) full(true); });
+  // The computer must not sleep while a class is scanning.
+  let lamp; const awake = async on => { try { if (!on) { const x = lamp; lamp = null; return await x?.release(); } const x = await navigator.wakeLock?.request('screen'); if (L) lamp = x; else x?.release(); } catch {} };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && L) awake(true); });
+  const extend = async e => {
+    const l = L, free = NT.spin(e.currentTarget), was = l.closesAt; l.hold++;
+    try { const r = await api(`/sessions/${l.id}/extend`, { method: 'POST' }); l.added++; l.closesAt = performance.now() + r.closes_in; l.roll = { from: Math.max(0, was - performance.now()), at: performance.now() }; }
+    catch (x) { toast(x.message); } finally { l.hold--; free(); T.focus(); }
+  };
+  $('#more').onclick = $('#qr-msg button').onclick = extend;
   const later = (l, fn, ms) => setTimeout(() => { if (!l.dead) fn(l); }, ms);
 
   async function poll(l) {
     if (l.dead) return;
-    const began = l.acked; let wait = 1000;
+    const began = l.acked, added = l.added; let wait = 1000;
     try {
       const r = await api(`/sessions/${l.id}/live?from=${l.next}`, { timeout: 6000 });
       if (l.dead) return;
@@ -72,13 +121,13 @@
       l.codes.push(...r.codes.map(c => ({ ...c, at: now + c.in })));
       if (l.codes.length) l.next = l.codes[l.codes.length - 1].n + 1;
       // The QR may stop early if someone closed it elsewhere, so this always replaces.
-      l.closesAt = now + r.closes_in;
+      if (added === l.added) l.closesAt = now + r.closes_in;
       if (r.ended && !l.m.queue.length) return finish(l);
-      if (r.size !== l.students.length) { const s = await api('/sessions/' + l.id); l.students = s.students; l.m = Object.assign(new Marking({ students: s.students, marks: s.marks, waiting: l.m.queue, changed: draw }), { text: l.m.text, popup: l.m.popup, scans: l.m.scans, line: l.m.line, recent: l.m.recent, undoable: l.m.undoable }); }
+      if (r.size !== l.students.length) { const s = await api('/sessions/' + l.id); l.students = s.students; l.m = Object.assign(new Marking({ students: s.students, marks: s.marks, waiting: l.m.queue, changed: draw }), { text: l.m.text, popup: l.m.popup, line: l.m.line, recent: l.m.recent, undoable: l.m.undoable }); }
       // A reply that set off before a save finished is already out of date.
       if (began === l.acked) l.m.setServer(r.marks);
       draw();
-    } catch (x) { if (l.dead) return; if (x.status === 404 || x.status === 401) return gone(l); l.offline = true; wait = 2000; draw(); }
+    } catch (x) { if (l.dead) return; if (closed(x) && !l.ending) return gone(l); if (!closed(x)) { l.offline = true; wait = 2000; draw(); } }
     later(l, poll, wait);
   }
   async function save(l) {
@@ -87,128 +136,271 @@
     try {
       const r = await api(`/sessions/${l.id}/marks`, { body: { marks: batch }, timeout: 8000 });
       l.acked++; l.offline = false; l.m.saved(batch, r.marks);
-    } catch (x) { if (x.status === 404 || x.status === 401) return gone(l); l.offline = true; again = 1500; draw(); }
+    } catch (x) { if (closed(x)) { if (!l.ending) gone(l); return; } l.offline = true; again = 1500; draw(); }
     finally { l.saving = false; }
     if (again) { l.waiting = true; later(l, () => { l.waiting = false; save(l); }, again); } else if (l.m.queue.length) save(l);
   }
+  // The session is over for this screen. While it is being ended from here, that is expected, so only the end itself speaks.
+  const closed = x => x.status === 404 || x.status === 401;
   function gone(l) {
-    if (l.dead) return; const n = l.m.queue.length; stop(); if (own) return location.replace('/professor');
+    if (l.dead) return; if (l.sent) return finish(l); // ended from here, but the reply was lost const n = l.m.queue.length; stop(); if (own) return location.replace('/professor');
     leave('This session was ended on another device.' + (n ? ` ${n} ${n === 1 ? 'mark was' : 'marks were'} not saved.` : ''));
   }
 
   /* QR: drawn here from codes sent ahead, so it keeps turning without a network */
-  let shown;
+  let shown; const put = (n, k, v) => { if (n[k] !== v) n[k] = v; };
   function frame(l) {
     if (l.dead) return;
     const now = performance.now(), open = l.closesAt !== null && now < l.closesAt;
     while (l.codes.length > 1 && l.codes[1].at <= now) l.codes.shift();
     const c = l.codes[0], live = open && c && now < c.at + 1500 + 4500;
     if (live && shown !== c) paint(shown = c);
-    $('#qr-msg').hidden = live || l.closesAt === null;
-    if (!live && l.closesAt !== null) { $('#qr-msg p').textContent = open ? 'Reconnecting. You can keep typing.' : 'Scanning is closed. You can keep typing.'; $('#qr-msg button').hidden = open; }
-    // Time left to scan, so it never closes by surprise.
-    const s = open ? Math.ceil((l.closesAt - now) / 1000) : 0, say = l.closesAt === null ? '' : open ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} left to scan` : 'Scanning is closed';
-    if ($('#left').textContent !== say) { $('#left').textContent = say; $('.count .left').classList.toggle('soon', open && s <= 60); }
+    put($('#qr-msg'), 'hidden', live || l.closesAt === null);
+    if (!live && l.closesAt !== null) { put($('#qr-msg p'), 'textContent', open ? 'Reconnecting' : 'Scanning is closed'); put($('#qr-msg button'), 'hidden', open); put($('#qr-msg small'), 'hidden', open); }
+    closing(l, now, open);
+    // Time left to scan, so it never closes by surprise. Adding time shows, and works, only in the last 3 minutes.
+    let ms = open ? l.closesAt - now : 0; const s = Math.ceil(ms / 1000);
+    if (l.roll) { const p = (now - l.roll.at) / 450; if (p < 1 && !calm.matches) ms = l.roll.from + (ms - l.roll.from) * (1 - (1 - p) ** 3); else l.roll = null; }
+    const see = Math.ceil(ms / 1000), t = l.closesAt === null ? '' : `${Math.floor(see / 60)}:${String(see % 60).padStart(2, '0')}`;
+    if ($('#left').textContent !== t) {
+      $('#left').textContent = t; $('#left-say').hidden = !($('#more').hidden = s > 180);
+      // The end is told little by little: from 3 minutes the clock warms up, from 1 it is red, and in the last 10 seconds it beats.
+      const c = $('#clock').classList; c.toggle('warm', s <= 180); c.toggle('soon', s <= 60); $('.heat').style.opacity = Math.max(0, 1 - s / 180); $('#run').style.transform = `scaleX(${Math.min(1, ms / 600e3)})`;
+      if (open && s <= 10 && !calm.matches) $('#left').animate([{ transform: 'scale(1.09)' }, { transform: 'none' }], { duration: 420, easing: 'ease-out' });
+    }
     later(l, frame, 50);
   }
+  // It closes by itself 5 seconds after nobody is left to mark, or 10 seconds after the time is up. Any key or press starts
+  // the seconds again, so nobody is cut off while marking, and it waits for marks that are not saved yet.
+  function closing(l, now, open) {
+    const done = l.left === 0 && l.students.length > 0; if (!done) l.stay = false;
+    const why = l.closesAt === null || l.ending || l.hold || l.offline || l.m.queue.length ? null : done && !l.stay ? 'done' : open ? null : 'time';
+    if (why !== l.why || !l.due) { l.why = why; l.wait = why === 'done' ? 5000 : 10000; l.due = why && now + l.wait; }
+    const s = why ? Math.max(1, Math.ceil((l.due - now) / 1000)) : 0, bye = $('#bye'); put(bye, 'hidden', why !== 'done'); if ($('#out').classList.contains('byes') !== (why === 'done')) $('#out').classList.toggle('byes');
+    const say = (own ? 'Ending in ' : 'Logging out in ') + s; put($('#qr-msg small'), 'textContent', why ? say : '');
+    if (why === 'done') { if (!bye.firstChild) bye.replaceChildren(el('b.num'), el('span'), el('div.meter', el('i')), el('button.btn.soft', { type: 'button', onclick: stay }, 'Keep open', el('kbd', 'Esc'))); if (bye.firstChild.textContent !== String(s)) { bye.firstChild.textContent = s; bye.children[1].textContent = own ? 'Ending the session' : 'Saving and logging out'; if (!calm.matches) bye.firstChild.animate([{ opacity: .3, transform: 'translateY(.5rem)' }, {}], { duration: 220, easing: 'ease-out' }); } bye.querySelector('i').style.transform = `scaleX(${(l.due - now) / l.wait})`; }
+    if (why && now >= l.due) conclude(l);
+  }
+  const stay = () => { if (L) { L.stay = true; T.focus(); } };
+  for (const k of ['keydown', 'pointerdown']) document.addEventListener(k, () => { if (L) L.due = 0; }, true);
   function paint({ size, bits }) {
-    const b = Uint8Array.from(atob(bits), x => x.charCodeAt(0)), edge = 4, all = size + 2 * edge, px = Math.max(8, Math.ceil(1000 / all)), cv = $('#qr'), g = cv.getContext('2d');
-    cv.width = cv.height = all * px; g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.width); g.fillStyle = '#000';
+    const b = Uint8Array.from(atob(bits), x => x.charCodeAt(0)), edge = 2, all = size + 2 * edge, px = Math.max(8, Math.ceil(1000 / all)), cv = $('#qr'), g = cv.getContext('2d');
+    cv.width = cv.height = all * px; g.fillStyle = '#e6e8ea'; g.fillRect(0, 0, cv.width, cv.width); g.fillStyle = '#000';
     for (let i = 0; i < size * size; i++) if (b[i >> 3] & (128 >> (i & 7))) g.fillRect((i % size + edge) * px, (Math.floor(i / size) + edge) * px, px, px);
   }
-  $('#qr-msg button').onclick = e => { const free = NT.spin(e.currentTarget); api(`/sessions/${L.id}/extend`, { method: 'POST' }).catch(x => toast(x.message)).finally(() => { free(); $('#type').focus(); }); };
-  function tick(l) { $('#clock').textContent = NT.when(Date.now(), { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }); later(l, tick, 5000); }
 
   /* Screen */
-  // Everyone who scanned, newest first, apart from the marks typed by hand.
-  let fed = '', known = new Set();
-  function feed(m) {
-    const now = m.scanned, key = L.id + ':' + now.join(); if (key === fed) return;
-    const first = !fed.startsWith(L.id + ':'); fed = key;
-    $('#sn').textContent = now.length || '';
-    $('#feed').replaceChildren(...(now.length ? now.map(r => el('div' + (first || known.has(r) ? '' : '.fresh'), { role: 'listitem' }, el('span', m.byRoll.get(r).name), el('small.mut', r))) : [el('p.mut', 'Names appear here as students scan.')]));
-    known = new Set(now);
-  }
-  // Everyone still not present. Pressing a name marks them, and pressing again takes it back.
-  $('#missing').onclick = async () => {
-    const l = L, list = l.m.students.filter(blank);
-    const box = el('div.miss', list.map(s => el('button', { type: 'button', onclick: e => { const b = e.currentTarget, to = !b.classList.contains('in'); if (l.dead) return; l.m.mark(s.roll, to); b.classList.toggle('in', to); b.setAttribute('aria-pressed', String(to)); } }, el('b.num', s.roll), el('span', s.name))));
-    const wait = ask('Not marked yet', el('div', el('p.mut', { style: 'margin-top:.5rem' }, 'Press a name to mark that student present.'), box), [{ text: 'Done' }], 'wide-d'); document.querySelector('dialog [type=submit]').focus(); await wait; T.focus();
-  };
-  // Neither scanned nor marked by hand. Someone marked absent on purpose is not here.
-  const blank = s => { const x = L.m.of(s.roll); return !x.present && !x.by; };
-  const chip = (p, again) => el('span.chip.' + (p ? 'ok' : 'no'), again ? 'Already ' + (p ? 'present' : 'absent') : p ? 'Present' : 'Absent');
-  const keys = list => $('#keys').replaceChildren(...list.map(([k, t]) => el('span', el('kbd', k), t)));
-  let top;
-  function draw() {
-    if (!L?.m) return; const m = L.m, pick = $('#pick'), list = $('#recent'), t = $('#type');
-    const total = m.students.length, here = m.count; NT.count($('#n'), here); $('#of').textContent = total; $('#fill').style.width = (total ? 100 * here / total : 0) + '%';
-    const left = here < total ? m.students.filter(blank).length : 0; $('#missing').textContent = left ? `${left} not marked` : here < total ? 'All marked' : 'All present'; $('#missing').disabled = !left;
-    feed(m);
-    if (t.value !== m.text) t.value = m.text;
-    const w = m.queue.length; saved(store(L.id), w ? JSON.stringify(m.queue) : null);
-    const s = $('#save'); s.className = L.offline ? 'wait' : 'mut';
-    s.textContent = L.offline ? `Reconnecting${w ? `, ${w} ${w === 1 ? 'mark' : 'marks'} waiting` : ''}` : w ? 'Saving' : 'Saved';
-    if (w) save(L);
-    const p = m.popup; list.hidden = !!p; $('.spot').classList.toggle('asking', !!p);
-    if (p) {
-      const wait = [...m.line, m.text.trim()].filter(Boolean).join(', ');
-      pick.replaceChildren(el('div.q', `Mark which ${p.text.replace(/^-/, '')} ${p.present ? 'present' : 'absent'}?`, wait && el('span', 'Next: ' + (wait.length > 24 ? wait.slice(0, 24) + '…' : wait))),
-        el('div.opts', { role: 'listbox', 'aria-label': 'Students sharing this number' }, p.options.map((o, i) => el('button.ln.opt', { type: 'button', role: 'option', 'aria-selected': String(i === p.at), onclick: () => { m.choose(i); t.focus(); } }, el('span.nm', o.name, el('small', o.roll)), chip(m.of(o.roll).present)))));
-      pick.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
-      return keys([['↑ ↓', 'Choose'], ['Enter', p.present ? 'Present' : 'Absent'], ['Esc', 'Skip']]);
+  const row = (s, ...x) => [el('b', s.name), el('span.num', s.roll), ...x];
+  // Everyone still unmarked, in roll number order, so the class knows who answers next. It reads down, then across. When all of
+  // them fit, their names show too. If not, only the end of each number shows, under the letters they share.
+  const grid = $('#miss'); let cells = new Map(), wide = 1, fed, calling = null, place = null, over = null;
+  const end = roll => /^(.*?)(\d+)$/.exec(roll)?.slice(1) || ['', roll], live = g => [...g.lastChild.children].filter(b => !b.disabled);
+  // The biggest size that fits is worked out, not tried on screen, because laying the list out again for every try made each key
+  // slow on an old computer. The heights of a row and of a heading are read once for each size of screen.
+  const SIZES = ['names', 'names two', '', 'mid', 'small']; let room, rowOf, head, done;
+  function fit() {
+    const r = parseFloat(getComputedStyle(document.documentElement).fontSize), W = grid.clientWidth, H = grid.clientHeight, w = W / r; if (!W) return;
+    const all = [...grid.querySelectorAll('section')], was = grid.className;
+    if (room !== `${W} ${H} ${r}`) { room = `${W} ${H} ${r}`; done = null; rowOf = SIZES.map(size => { grid.className = size; return parseFloat(getComputedStyle(grid).getPropertyValue('--h')) * r; }); grid.className = was; head = grid.querySelector('h3')?.offsetHeight || 0; }
+    const many = all.map(g => live(g).length), now = many.join() + wide; if (done?.now !== now || done.grid !== all[0]) {
+      let size, n, high, k = 0;
+      for (; k < SIZES.length; k++) {
+        if (k === 1 && w <= 30) continue;
+        size = SIZES[k]; n = k < 2 ? k + 1 : Math.max(1, Math.floor((w / [5.8, 5, 3.9][k - 2] + .1) / wide));
+        high = .7 * r + many.reduce((sum, x, i) => { const rows = Math.ceil(x / n) || 1; return sum + (all[i].firstChild.nodeName === 'H3' ? head : 0) + rows * rowOf[k] + (rows - 1) * .4 * r; }, 0);
+        if (high <= H + 1) break;
+      }
+      all.forEach((g, i) => { const rows = g.rows = Math.ceil(many[i] / n) || 1, t = `repeat(${rows},var(--h))/repeat(${n},minmax(0,1fr))`; if (g.lay !== t) g.lastChild.style.gridTemplate = g.lay = t; });
+      const next = size + (high > H + 1 ? ' long' : ''); if (was !== next) grid.className = next; done = { now, grid: all[0] };
+      // Names coming in, or leaving again, fade so the change is easy to follow.
+      if (was.includes('names') !== next.includes('names') && !calm.matches) grid.animate([{ opacity: .25 }, {}], { duration: 220, easing: 'ease-out' });
     }
-    const typed = m.text.trim().replace(/^-/, ''), f = typed ? m.found : [];
-    pick.replaceChildren(...(!typed ? [] : f.length === 1 ? [el('div.ln.hit', el('span.nm', f[0].name, el('small', f[0].roll)), chip(m.of(f[0].roll).present))]
-      : [el('div.ln.none', f.length ? `${f.length} students share ${typed}` : 'No student with this number')]));
-    if (m.recent[0] !== top) { top = m.recent[0]; list.scrollTop = 0; }
-    list.replaceChildren(...(m.recent.length ? m.recent.map(r => (r.roll
-      ? el('div.ln' + (r.seen ? '' : ((r.seen = 1), '.fresh')), el('span.nm', r.name), el('span.mut', r.roll), chip(m.of(r.roll).present, r.again))
-      : el('div.ln', el('span.nm', r.text), el('span.chip', r.status)))) : typed ? [] : [el('p.mut', 'No phone? Type the end of a roll number, such as 12, and press Enter. For several, type 12, 15, 31.')]));
-    keys([['Enter', m.absent ? 'Absent' : 'Present'], ['-12', 'Absent'], ['Esc', 'Clear'], ['Ctrl Z', 'Undo']]);
+    cells.get(calling)?.scrollIntoView({ block: 'nearest' }); point();
   }
+  // One marker slides to whoever is chosen, so the eye can follow it.
+  const dot = el('i.dot-now');
+  function point() {
+    const b = cells.get(calling); grid.querySelector('.now')?.classList.remove('now'); dot.classList.toggle('on', !!b); if (!b) { dot.fresh = true; return; }
+    if (dot.fresh) { dot.style.transition = 'none'; } b.classList.add('now'); const at = [b.offsetLeft, b.offsetTop, b.offsetWidth, b.offsetHeight]; dot.style.transform = `translate(${at[0]}px,${at[1]}px)`; dot.style.width = at[2] + 'px'; dot.style.height = at[3] + 'px';
+    if (dot.fresh) { dot.offsetWidth; dot.style.transition = ''; dot.fresh = false; }
+  }
+  function list(l) {
+    const all = l.m.unmarked, here = new Set(all.map(s => s.roll));
+    if (fed !== l || all.some(s => !cells.has(s.roll))) {
+      fed = l; cells = new Map(); const groups = new Map();
+      for (const s of all) {
+        const [a, n] = end(s.roll), b = el('button', { type: 'button', 'aria-label': `${s.name}, ${s.roll}, mark present`, onclick: () => { over = null; l.m.mark(s.roll, true); T.focus(); } }, el('b.num', n), el('span', s.name));
+        cells.set(s.roll, b); groups.has(a) ? groups.get(a).push(b) : groups.set(a, [b]);
+      }
+      wide = all.some(s => end(s.roll)[1].length > 2) ? 1.35 : 1; grid.replaceChildren(dot, ...[...groups].map(([a, b]) => el('section', a && el('h3', a), el('div', b)))); return fit();
+    }
+    const gone = [...cells].filter(([r]) => !here.has(r)); if (!gone.length) return;
+    for (const [r, b] of gone) { cells.delete(r); b.disabled = true; b.className = l.m.of(r).present ? 'in' : 'in no'; }
+    // They turn green or red for a moment, then the rest close up together.
+    setTimeout(() => { for (const [, b] of gone) { const g = b.closest('section'); b.remove(); if (g && !g.querySelector('button')) g.remove(); } fit(); }, calm.matches ? 0 : 300);
+  }
+  // Also when the list comes back after being hidden, as after undoing "Mark all present".
+  new ResizeObserver(() => fit()).observe(grid);
+  // The name under the mouse. It changes only on reaching another student, and goes a moment after the mouse leaves the list,
+  // so neither the gaps nor the edges make it flicker. Nothing else changes or moves.
+  let away; const hover = roll => { clearTimeout(away); if (over !== roll) { over = roll; draw(); } };
+  grid.addEventListener('pointermove', e => { const b = e.pointerType === 'mouse' && e.target.closest('button:not(:disabled)'), at = b && [...cells].find(([, x]) => x === b); if (at) hover(at[0]); });
+  grid.addEventListener('pointerleave', () => { clearTimeout(away); away = setTimeout(hover, 400, null); });
+  // The arrows go through the list. It moves only when a key is pressed: if the student on screen scans by themselves, they stay
+  // there as present, so the next Enter can never land on someone else.
+  function call(by) {
+    const all = L.m.students, on = new Set(L.m.unmarked), at = all.findIndex(s => s.roll === (calling || place)); let i = at;
+    if (calling || !on.has(all[at])) { if (at < 0 && by < 0) i = all.length; do i += by; while (all[i] && !on.has(all[i])); }
+    if (all[i]) calling = place = all[i].roll; else if (by > 0 || !calling) calling = place = null; draw();
+  }
+  function across(by) {
+    const g = cells.get(calling)?.closest('section'); if (!g) return call(by); const b = live(g), i = b.indexOf(cells.get(calling)), near = by > 0 ? g.nextSibling : g.previousSibling, next = near?.matches('section') && near;
+    const to = b[i + by * g.rows] || (by > 0 && Math.floor(i / g.rows) < Math.floor((b.length - 1) / g.rows) ? b.at(-1) : next && live(next).at(by > 0 ? 0 : -1)); if (!to) return;
+    calling = place = [...cells].find(([, x]) => x === to)[0]; draw();
+  }
+  // Two presses that quick are one slip, which would mark the next student too.
+  let last = 0; const answer = present => { if (performance.now() - last < 250) return; last = performance.now(); const r = calling, done = L.m.of(r).by; call(1); if (!done) L.m.mark(r, present); };
+  // Undo says what the student is now, not only that something was undone.
+  const undo = () => {
+    const m = L.m, u = m.undo(); if (!u) return toast('Nothing to undo', null, 1300);
+    if (!u.all && calling && !m.of(u.roll).by) { calling = place = u.roll; draw(); }
+    const free = u.all?.filter(x => !m.of(x.roll).by).length, now = u.all || m.of(u.roll);
+    toast(u.all ? `${free} ${free === 1 ? 'student' : 'students'}: Unmarked` : `${m.byRoll.get(u.roll)?.name || u.roll}: ${!now.by ? 'Unmarked' : now.present ? 'Present' : 'Absent'}`, null, 1300);
+  };
+  // What each key does now. Pressing the words does the same.
+  const keys = (...list) => el('div.keys', list.filter(Boolean).map(x => x.nodeType ? x : (([k, t, fn]) => el(fn ? 'button' : 'span', fn && { type: 'button', onclick: () => { fn(); T.focus(); } }, el('kbd', k), t))(x)));
+  const mark = p => el('em' + (p ? '' : '.no'), p ? 'Present' : 'Absent');
+  let picked, clear; const SHOWN = 1000;
+  function draw() {
+    if (!L?.m) return; const l = L, m = l.m, t = T, p = m.popup, now = performance.now();
+    const total = m.students.length, on = m.count; NT.count($('#n'), on); put($('#of'), 'textContent', String(total)); $('#fill').style.transform = `scaleX(${total ? on / total : 0})`; refresh?.();
+    if (t.value !== m.text) t.value = m.text;
+    const w = m.queue.length; saved(store(l.id), w ? JSON.stringify(m.queue) : null); if (w) save(l);
+    // Marks are kept on this computer until the internet is back, so only that needs saying.
+    const c = $('#l-class'); c.classList.toggle('wait', l.offline); put(c, 'textContent', l.offline ? 'Reconnecting' : l.class);
+
+    // One line under the box says what is happening, always the same height, so the numbers below never jump.
+    const typed = m.text.trim(), f = p ? p.options : typed ? m.found : [], many = f.length > 1;
+    if (typed || p) calling = null;
+    // A wrong number shows until the next one, and a pasted list shows all of its wrong ones.
+    m.recent.forEach(r => { r.at ??= now; }); const lost = [...new Set(m.recent.filter(r => r.status === 'Not found' && now - r.at < 5000 && m.recent[0].at - r.at < 100).map(r => r.text))].reverse().join(', '), none = n => el('div.r.big.none', `No student with ${n}`);
+    const said = m.recent.find(r => r.roll && now - r.at < SHOWN), is = r => m.of(r).present, left = l.left = m.unmarked.length;
+    // A name goes by itself a second after the key that brought it. After that Backspace does nothing, as nobody is shown.
+    const since = p?.one ? p.since ??= now : said?.at; clearTimeout(clear);
+    if (since != null) clear = setTimeout(() => { if (L !== l) return; if (p?.one && m.popup === p) m.escape(); else draw(); }, SHOWN + 5 - (now - since));
+    list(l);
+    // Always in the same place, with the name it takes back. Its space is kept even while empty, so nothing above it moves.
+    const u = m.undoable.at(-1), b = $('#back'), text = u ? u.all ? `all ${u.all.length}` : m.byRoll.get(u.roll)?.name || u.roll : ''; b.classList.toggle('on', !!u); put(b, 'disabled', !u); if (b.said !== text + u?.id) { b.said = text + u?.id; b.replaceChildren(el('kbd', 'Ctrl'), '+', el('kbd', 'Z'), el('b', 'Undo'), el('span', text)); if (u && !calm.matches) b.animate([{ opacity: 0, transform: 'translateY(.8rem)' }, {}], { duration: 200, easing: 'ease-out' }); }
+    const wait = p ? [...m.line, typed].filter(Boolean).join(', ') : '', what = JSON.stringify([l.id, f.map(s => [s.roll, is(s.roll)]), p?.at, p?.text, typed, wait, calling, calling && m.of(calling), over, lost, left, on === total, said && [said.roll, said.at, is(said.roll)]]);
+    if (what === picked) return; picked = what;
+    $('#out').classList.toggle('many', many);
+    if (many) {
+      const n = p ? p.text : typed, choose = i => { if (!m.popup) m.enter(); m.choose(i); t.focus(); };
+      $('#pick').replaceChildren(el('h2', `${f.length} students share ${n}`, wait && el('small', 'Next: ' + (wait.length > 18 ? wait.slice(0, 18) + '…' : wait))),
+        el('div.opts', { role: 'listbox', 'aria-label': 'Students sharing this number' }, f.map((s, i) => el('button.r.opt', { type: 'button', role: 'option', 'aria-selected': String(i === p?.at), onclick: () => choose(i) }, row(s, is(s.roll) && mark(true))))), keys(['↑ ↓', 'Choose'], ['Enter', 'Present'], p?.at >= 0 && ['Backspace', 'Absent'], ['Esc', 'Skip']));
+      const at = $('#pick [aria-selected=true]'); at?.scrollIntoView({ block: 'nearest' }); if (at && !calm.matches) at.animate([{ transform: `translateY(${at === at.parentNode.firstChild ? '' : '-'}.9rem)`, opacity: .6 }, {}], { duration: 140, easing: 'ease-out' }); return;
+    }
+    const who = m.byRoll.get(calling), by = calling && m.of(calling).by, pop = said && now - said.at < 50 ? '.pop' : '';
+    const choose = left ? [['↑ ↓', 'Choose', () => call(1)], el('button.quiet', { type: 'button', onclick: everyone }, 'Mark all present')] : [], under = !calling && over && !m.of(over).by && m.byRoll.get(over);
+    const [top, ...hints] = p ? [el('div.r.big.ok', row(f[0], mark(true))), ['Backspace', 'Absent', () => m.choose(0, false)], ['Esc', 'Leave', () => m.escape()]]
+      : f.length ? [el('div.r.big.hit', row(f[0], m.of(f[0].roll).by && mark(is(f[0].roll)))), ['Enter', 'Present', () => m.enter()]]
+      : /\d/.test(typed) ? [none(typed)]
+      : by ? [el('div.r.big' + (is(calling) ? '.ok' : '.bad'), row(who, mark(is(calling)))), ['↓', 'Next', () => call(1)]]
+      : calling ? [el('div.r.big.hit', row(who)), ['Enter', 'Present', () => answer(true)], ['Backspace', 'Absent', () => answer(false)]]
+      : lost ? [none(lost)]
+      : under ? [el('div.r.big.over', row(under)), ...choose]
+      : said ? [el('div.r.big' + (is(said.roll) ? '.ok' : '.bad') + pop, row(said, mark(is(said.roll))))]
+      : [el('div.r.big.idle', el('b', left ? `${left} unmarked` : on === total ? 'Everyone is present' : 'Everyone is marked')), ...choose];
+    $('#pick').replaceChildren(top, keys(...hints)); point(); if (calling) cells.get(calling)?.scrollIntoView({ block: 'nearest' });
+  }
+
+  /* Questions open beside the QR, never on it. */
+  const panel = $('#ask'); let shut, refresh;
+  const beside = (label, ...x) => new Promise(done => {
+    shut?.(); panel.setAttribute('aria-label', label); panel.replaceChildren(...x.flat().filter(Boolean)); panel.hidden = false; $('.low').classList.add('asking'); $('.side').classList.add('asks');
+    shut = v => { shut = refresh = null; panel.hidden = true; panel.replaceChildren(); $('.low').classList.remove('asking'); $('.side').classList.remove('asks'); T.focus(); done(v); };
+  });
   const T = $('#type');
   T.oninput = () => L?.m.type(T.value);
   T.onpaste = e => { e.preventDefault(); L?.m.type(T.value + e.clipboardData.getData('text').replace(/[\s;]+/g, ',')); };
   document.addEventListener('keydown', e => {
-    if (!L || $('#p-live').hidden || document.querySelector('dialog')) return;
-    if (e.target.closest?.('button') && (e.key === 'Enter' || e.key === ' ') && !e.target.closest('.opts')) return;
+    if (!L || $('#p-live').hidden) return;
+    if ($('.side').inert) return e.preventDefault();
+    if (shut) {
+      if (e.key === 'Escape') { e.preventDefault(); shut(); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { const b = [...panel.querySelectorAll('button')], i = b.indexOf(document.activeElement); e.preventDefault(); b[(i + (e.key === 'ArrowDown' ? 1 : -1) + b.length) % b.length].focus(); }
+      return;
+    }
+    if (e.target.closest?.('button') && (e.key === 'Enter' || e.key === ' ') && (!e.target.closest('#pick') || e.target.closest('.quiet'))) return;
     const m = L.m;
-    if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) m.enter(); }
-    else if (e.key === 'ArrowDown' && m.popup) { e.preventDefault(); m.move(1); }
-    else if (e.key === 'ArrowUp' && m.popup) { e.preventDefault(); m.move(-1); }
+    const idle = !m.popup && !m.text;
+    if (e.key === 'Enter') { e.preventDefault(); if (e.repeat) return; if (calling && idle) answer(true); else m.enter(); }
+    // Only when nothing is typed, so it still fixes a wrong number, and holding it down never marks anyone.
+    else if (e.key === 'Backspace' && !m.text && (calling || m.popup?.at >= 0)) { e.preventDefault(); if (e.repeat) return; if (calling) answer(false); else m.choose(m.popup.at, false); }
+    // An arrow also opens the choice while the shared number is still being typed.
+    else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && (m.popup && !m.popup.one || m.found.length > 1)) { e.preventDefault(); if (!m.popup) m.enter(); m.move(e.key === 'ArrowDown' ? 1 : -1); }
+    else if (idle && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); call(e.key === 'ArrowDown' ? 1 : -1); }
+    else if (idle && calling && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { e.preventDefault(); across(e.key === 'ArrowRight' ? 1 : -1); }
+    else if (e.key === 'Escape' && idle && !calling && !$('#bye').hidden) { e.preventDefault(); stay(); }
+    else if (e.key === 'Escape' && calling) { e.preventDefault(); calling = null; draw(); }
     else if (e.key === 'Escape') { if (!document.fullscreenElement || m.popup || m.text) e.preventDefault(); m.escape(); }
-    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); const u = m.undo(); toast(u ? `Undone: ${m.byRoll.get(u.roll)?.name || u.roll}` : 'Nothing to undo'); }
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
     // Typing works even if the field lost focus. Focusing now lets this key land in it.
     else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && document.activeElement !== T) T.focus();
   });
+  $('#back').onclick = () => { if (L) { undo(); T.focus(); } };
+  // The key drawn on the screen goes down with the real one.
+  const NAMES = { Enter: 'Enter', Backspace: 'Backspace', Escape: 'Esc', ArrowUp: '↑ ↓', ArrowDown: '↑ ↓', z: 'Z', Control: 'Ctrl' };
+  document.addEventListener('keydown', e => { if (!L || e.repeat || calm.matches) return; const n = NAMES[e.key]; if (n) for (const k of document.querySelectorAll('.side kbd')) if (k.textContent === n) k.animate([{ transform: 'translateY(.25rem) scale(.92)', background: 'var(--met)', color: '#fff' }, {}], { duration: 260, easing: 'ease-out' }); });
   $('#s-ic').innerHTML = icon('search'); $('#tick').innerHTML = icon('check'); $('#full').innerHTML = icon('full');
-  $('#full').onclick = () => { (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {}); T.focus(); };
+  $('#full').onclick = () => { full(!document.fullscreenElement); T.focus(); };
+  // Those two buttons are for whoever holds the mouse, so they show only while it moves.
+  let rest; document.addEventListener('pointermove', () => { $('.side').classList.add('moved'); clearTimeout(rest); rest = setTimeout(() => $('.side').classList.remove('moved'), 2500); });
+
+  /* Everyone at once, only with the projector password */
+  async function everyone() {
+    const l = L, n = el('h1'), box = el('input.field', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', maxlength: 64, 'aria-label': 'Projector password', placeholder: 'Projector password' }), err = el('p.err', { role: 'alert' }), go = el('button.btn', 'Mark all present');
+    const form = el('form', { novalidate: true, onsubmit: async e => {
+      e.preventDefault(); if (go.disabled) return; const free = NT.spin(go); err.textContent = ''; l.hold++;
+      try {
+        // Marks just made go first, so someone marked absent a moment ago can't come back as present.
+        for (let i = 0; (l.m.queue.length || l.saving) && i < 32; i++) { save(l); await new Promise(r => setTimeout(r, 125)); } if (l.dead) return; if (l.m.queue.length) throw new Error("Some marks aren't saved yet. Check the internet, then try again.");
+        const r = await api(`/sessions/${l.id}/everyone`, { body: { password: box.value } }); l.acked++; if (l.dead) return; l.m.everyone(r.all); shut?.(); l.m.setServer(r.marks); draw(); }
+      catch (x) { err.textContent = x.message; box.select(); if (!calm.matches) box.animate([0, -1, 1, -.6, .4, 0].map(d => ({ transform: `translateX(${d * .7}rem)` })), { duration: 320 }); } finally { l.hold--; free(); }
+    } }, box, err, el('div.acts', go, el('button.btn.soft', { type: 'button', onclick: () => shut() }, 'Cancel', el('kbd', 'Esc'))));
+    hide(box, true); const asked = beside('Mark all present', n, form); refresh = () => { if (!l.left) return shut(); n.textContent = l.left === 1 ? 'Mark 1 present' : `Mark all ${l.left} present`; }; refresh(); box.focus(); await asked;
+  }
 
   /* End */
   $('#end').onclick = async () => {
     const l = L, why = l.m.busy;
     if (why) { toast(why === 'typing' ? 'Finish or clear the number you are typing first.' : 'Choose or skip the shared number first.'); return T.focus(); }
-    const n = l.m.count, none = !n && !l.m.queue.length && ![...l.m.server].length;
-    const go = await ask('End this session?', none ? 'Nobody has been marked, so it will not count for anyone. You can discard it.' : `${n} of ${l.students.length} are present. Students can still scan until you end it.`,
-      [{ text: 'Keep going', kind: 'soft' }, none && { text: 'Discard', kind: 'warn', value: 'discard' }, { text: 'End session', value: 'end' }].filter(Boolean));
-    if (l.dead) return;
-    if (go === 'discard') { try { await api('/sessions/' + l.id, { method: 'DELETE' }); stop(); return leaveTo(); } catch (x) { toast(x.message); } }
-    if (go === 'end') {
-      for (let i = 0; l.m.queue.length && i < 40; i++) { save(l); await new Promise(r => setTimeout(r, 250)); }
-      if (l.m.queue.length) { toast("Some marks aren't saved yet. Check the internet, then end again."); return T.focus(); }
-      try { return finish(l, await api(`/sessions/${l.id}/end`, { method: 'POST' })); } catch (x) { toast(x.message); }
-    }
-    T.focus();
+    const none = !l.m.count && !l.m.queue.length && !l.m.server.size, p = el('p'), b = (text, v, soft = true) => el('button.btn' + (soft ? '.soft' : ''), { type: 'button', onclick: () => shut(v) }, text), keep = b('Keep going');
+    const asked = beside('End session', el('h1', 'End session?'), p, el('div.acts', b(own ? 'End session' : 'End & log out', 'end', false), none && b('Discard session', 'discard'), keep));
+    // Students can still scan while this is open, so the number keeps up.
+    refresh = () => { const n = l.m.students.length - l.m.count; p.textContent = none && n === l.m.students.length ? 'Nobody is marked, so it will not count for anyone.' : n ? `${n} will be marked absent.` : 'Everyone is present.'; };
+    refresh(); keep.focus(); // so a stray Enter never ends a class
+    const go = await asked;
+    if (l.dead || !go) return;
+    if (go === 'end') return conclude(l);
+    const free = NT.spin($('#end')); l.ending = true;
+    try { await api('/sessions/' + l.id, { method: 'DELETE' }); if (own) { stop(); location.assign('/professor'); } else await leave(); } catch (x) { if (!l.dead) toast(x.message); } finally { l.ending = false; free(); }
   };
-  const leaveTo = () => (own ? location.assign('/professor') : choose().catch(() => code()));
+  async function conclude(l) {
+    if (l.dead || l.ending) return; l.ending = true; shut?.(); const free = NT.spin($('#end')), side = $('.side');
+    try {
+      for (let i = 0; l.m.queue.length && i < 40; i++) { save(l); await new Promise(r => setTimeout(r, 250)); }
+      if (l.m.queue.length) return toast("Some marks aren't saved yet. Check the internet, then end again.");
+      side.inert = true; l.sent = true; // nothing can be marked while it ends, as it would be lost
+      finish(l, await api(`/sessions/${l.id}/end`, { method: 'POST' }));
+    } catch (x) { if (!l.dead && !closed(x)) toast(x.message); } finally { side.inert = false; l.ending = false; l.due = 0; free(); if (!l.dead) T.focus(); }
+  }
+  // A classroom computer is logged out the moment the session ends. The result stays for 5 seconds, then the login is back.
   function finish(l, t) {
-    if (l.dead) return; t = t || { total: l.students.length, present: l.m.count }; stop(); document.querySelector('dialog')?.close(); show('p-ended');
-    $('#e-what').textContent = `${l.class}, ${NT.when(l.started_at, { weekday: 'short', day: 'numeric', month: 'short' })}`; $('#e-p').textContent = t.present; $('#e-a').textContent = t.total - t.present;
-    $('#e-acts').replaceChildren(...(own ? [el('a.btn', { href: '/professor#lecture=' + l.id }, 'See attendance')] : [el('button.btn', { onclick: () => leave() }, 'Sign out now'), el('button.btn.soft', { onclick: () => choose().catch(() => leave()) }, 'Another classroom')]));
-    $('#e-out').hidden = !!own; if (own) return;
-    let n = 10; const count = () => { $('#e-out').textContent = `This PC signs out in ${n} ${n === 1 ? 'second' : 'seconds'}`; if (!n--) leave(); };
-    count(); timer = setInterval(count, 1000);
+    if (l.dead) return; t = t || { total: l.students.length, present: l.m.count }; stop(); show('p-ended'); if (!own) out();
+    $('#e-what').replaceChildren(`${l.class}, `, el('span', NT.when(l.started_at, { weekday: 'short', day: 'numeric', month: 'short' }))); $('#e-n').textContent = t.present ? `${t.present} present, ${t.total - t.present} absent` : 'Nobody was present, so it does not count';
+    $('#e-acts').hidden = !own; $('#e-out').textContent = own ? '' : 'Logged out';
+    if (own) $('#e-acts').replaceChildren(el('a.btn', { href: '/professor#lecture=' + l.id, onclick: () => full(false) }, 'See attendance')); else timer = setTimeout(code, 5000);
   }
 
   (async () => {
@@ -216,7 +408,7 @@
       if (own) return await open(own);
       const { user } = await api('/me');
       if (!user) return code();
-      if (user.session) return await open(user.session).catch(x => { if (x.offline) throw x; return choose(); });
+      if (user.session) return await open(user.session).catch(x => { if (x.offline) throw x; return leave('This session has ended.'); });
       await choose();
     } catch (x) { if (x.offline) { code(x.message); setTimeout(() => location.reload(), 5000); } else if (own) location.replace('/'); else code(); }
   })();

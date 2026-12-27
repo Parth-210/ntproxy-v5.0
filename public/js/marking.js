@@ -6,27 +6,22 @@
 
   class Marking {
     constructor({ students, marks = [], waiting = [], newId = () => crypto.randomUUID(), changed = () => {} }) {
-      this.students = students.map(s => ({ ...s, key: split(tidy(s.roll)) }));
+      this.students = students.map(s => ({ ...s, key: split(tidy(s.roll)) })).sort((a, b) => a.roll.localeCompare(b.roll, 'en', { numeric: true }));
       this.byRoll = new Map(this.students.map(s => [s.roll, s]));
       this.newId = newId; this.changed = changed;
       this.queue = waiting;      // marks not saved yet, oldest first
       this.text = '';            // what is being typed
-      this.popup = null;         // { text, present, options, at } while a number is shared
+      this.popup = null;         // { text, options, at } while a number is shared, or `one` student who is already present is shown
       this.line = [];            // numbers typed while the popup is open
       this.recent = [];          // newest first
       this.undoable = [];
       this.setServer(marks);
     }
-    setServer(marks) {
-      const was = this.server; this.server = new Map(marks.map(([roll, p, by]) => [roll, { present: !!p, by }]));
-      // Students who scanned since the last look, newest first.
-      const fresh = marks.filter(([roll, p, by]) => p && by === 's' && this.byRoll.has(roll) && was?.get(roll)?.by !== 's').map(([roll]) => roll);
-      if (fresh.length) this.scans = [...fresh, ...(this.scans || []).filter(r => !fresh.includes(r))];
-    }
+    setServer(marks) { this.server = new Map(marks.map(([roll, p, by]) => [roll, { present: !!p, by }])); }
 
     /* What to show */
-    // Everyone who scanned and is still present, newest first.
-    get scanned() { return (this.scans || []).filter(r => this.of(r).present); }
+    // Everyone nobody has marked yet, in roll number order, which is the order they answer in.
+    get unmarked() { return this.students.filter(s => !this.of(s.roll).by); }
     of(roll) {
       for (let i = this.queue.length - 1; i >= 0; i--) if (this.queue[i].roll === roll) return this.queue[i].show;
       return this.server.get(roll) || { present: false, by: null };
@@ -38,7 +33,6 @@
       const k = split(tidy(text));
       return k ? this.students.filter(s => s.key && s.key[1] === k[1] && s.key[0].endsWith(k[0])) : [];
     }
-    get absent() { return /^\s*-/.test(this.text); }
     get found() { return this.find(this.text); }
 
     /* Keys */
@@ -47,13 +41,18 @@
       const parts = text.split(/[,\n]/);
       for (const p of parts.slice(0, -1)) { this.text = p; this.enter(true); }
       this.text = parts[parts.length - 1].slice(0, 20);
+      if (this.text && this.popup?.one) { this.popup = null; this.next(); } // the next number leaves that student as they were
       this.changed();
     }
     enter(comma = false) {
       const text = this.text.trim();
-      if (text && text !== '-') {
+      if (text) {
         this.text = '';
-        if (this.popup) this.line.push(text); else { this.take(text); this.next(); }
+        const [s, more] = this.find(text);
+        if (this.popup) this.line.push(text);
+        // Someone already present stays present. They are shown, so that Backspace can mark them absent.
+        else if (s && !more && !comma && this.of(s.roll).present) this.popup = { text, options: [s], at: 0, one: true };
+        else { this.take(text); this.next(); }
       } else if (this.popup && !comma && this.popup.at >= 0) this.choose(this.popup.at);
       this.changed();
     }
@@ -64,19 +63,21 @@
       p.at = p.at < 0 ? (by > 0 ? 0 : n - 1) : (p.at + by + n) % n;
       this.changed();
     }
-    choose(i) {
+    // Enter chooses present and Backspace chooses absent. Neither ever does the other.
+    choose(i, present = true) {
       const p = this.popup, s = p && p.options[i]; if (!s) return;
-      this.popup = null; this.mark(s.roll, p.present); this.next(); this.changed();
+      this.popup = null; this.mark(s.roll, present); this.next(); this.changed();
     }
     escape() {
-      if (this.popup) { this.note(this.popup.text, 'Skipped'); this.popup = null; this.next(); } else this.text = '';
+      if (this.popup?.one) { this.popup = null; this.next(); }
+      else if (this.popup) { this.note(this.popup.text, 'Skipped'); this.popup = null; this.next(); } else this.text = '';
       this.changed();
     }
     take(text) {
-      const present = !text.startsWith('-'), options = this.find(text);
+      const options = this.find(text);
       if (!options.length) this.note(text, 'Not found');
-      else if (options.length === 1) this.mark(options[0].roll, present);
-      else this.popup = { text, present, options, at: -1 };
+      else if (options.length === 1) this.mark(options[0].roll, true);
+      else this.popup = { text, options, at: -1 };
     }
     next() { while (!this.popup && this.line.length) this.take(this.line.shift()); }
     note(text, status) { this.recent.unshift({ text, status }); this.recent.length = Math.min(this.recent.length, 30); }
@@ -93,8 +94,11 @@
       this.row(roll, m.id, false);
       this.changed();
     }
+    // Everyone marked with one press is also undone with one press.
+    everyone(all) { if (all.length) this.undoable.push({ all }); }
     undo() {
       const m = this.undoable.pop(); if (!m) return null;
+      if (m.all) { for (const x of m.all) this.queue.push({ id: this.newId(), roll: x.roll, present: false, undoes: x.id, show: { present: false, by: null } }); this.changed(); return m; }
       this.queue.push({ id: this.newId(), roll: m.roll, present: false, undoes: m.id, show: m.before });
       // The row goes back to that student's mark before this one, or leaves the list.
       const was = this.undoable.filter(x => x.roll === m.roll).pop();
@@ -106,7 +110,7 @@
     /* Saving */
     batch(max = 200) { return this.queue.slice(0, max).map(({ id, roll, present, undoes }) => ({ id, roll, present, ...(undoes ? { undoes } : {}) })); }
     saved(batch, marks) { const ids = new Set(batch.map(m => m.id)); this.queue = this.queue.filter(m => !ids.has(m.id)); this.setServer(marks); this.changed(); }
-    get busy() { return this.popup ? 'popup' : this.line.length ? 'line' : this.text.trim() ? 'typing' : null; }
+    get busy() { return this.popup && !this.popup.one ? 'popup' : this.line.length ? 'line' : this.text.trim() ? 'typing' : null; }
   }
   if (typeof module === 'object') module.exports = Marking; else root.Marking = Marking;
 })(this);

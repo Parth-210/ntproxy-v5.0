@@ -38,9 +38,9 @@ const NT = (() => {
   }
   let tt;
   // toast('Saved') or toast('Marked absent', { text: 'Undo', run }).
-  function toast(msg, act) {
+  function toast(msg, act, ms = act ? 7000 : 3500) {
     document.getElementById('toast')?.remove(); const t = el('div', { id: 'toast', role: 'status' }, el('span', msg), act && el('button', { type: 'button', onclick: () => { t.remove(); act.run(); } }, act.text));
-    (document.querySelector('dialog[open]') || document.body).append(t); clearTimeout(tt); tt = setTimeout(() => { t.classList.add('bye'); setTimeout(() => t.remove(), 200); }, act ? 7000 : 3500);
+    (document.querySelector('dialog[open]') || document.body).append(t); clearTimeout(tt); tt = setTimeout(() => { t.classList.add('bye'); setTimeout(() => t.remove(), 200); }, ms);
   }
   const spin = b => { b.classList.add('busy'); b.disabled = true; return () => { b.classList.remove('busy'); b.disabled = false; }; };
   // A question with its own buttons. Resolves to the value of the one pressed, or null.

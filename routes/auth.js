@@ -2,7 +2,7 @@ const { randomInt, randomBytes, randomUUID } = require('crypto');
 const wa = require('@simplewebauthn/server');
 const { q, one, tx } = require('../lib/db');
 const { h, fail, limiter } = require('../lib/http');
-const { signIn, signOut, load, need, seal, unseal, cookies, setCookie, sha, projectorKey, wantsProjector } = require('../lib/auth');
+const { signIn, signOut, stay, load, need, seal, unseal, cookies, setCookie, sha, projectorKey, wantsProjector } = require('../lib/auth');
 const { sendCode } = require('../lib/mail');
 const device = require('../lib/device');
 const { recordScan } = require('./scan');
@@ -74,6 +74,7 @@ r.get('/me', h(async (req, res) => {
     // Where a student who confirmed their code stopped, and how long a classroom PC stays signed in.
     next: u.kind === 'setup' ? (await hasPasskey(u.id) ? 'passkey' : 'register') : undefined, left: u.kind === 'projector' ? u.expires_at - Date.now() : undefined } };
 }));
+r.post('/stay', need('projector'), h(async req => { await stay(req.user); return { ok: true }; }));
 r.post('/logout', h(async (req, res) => { await signOut(req, res); return { ok: true }; }));
 
 /* Passkeys */

@@ -38,7 +38,7 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
   const ok = async p => { const r = await p; assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data; };
   const signIn = async (b, email, lost) => { const { request } = await ok(b('/code', { email, lost })); return ok(b('/code/verify', { request, code: codes.get(email) })); };
   const setUp = async roll => { const b = browser(), ph = Phone('http://localhost:3999', 'localhost'); assert.equal((await signIn(b, mail(roll))).next, 'register'); const o = await ok(b('/passkey/register/options', {})); await ok(b('/passkey/register', { id: o.id, response: ph.create(o.options) })); return { b, ph, roll }; };
-  const scan = s => ({ code: qr.pack(s) + '.' + qr.sign(s, qr.step(Date.now())) });
+  const scan = s => ({ code: qr.code(s, qr.step(Date.now())) });
   const prof = browser('Windows NT'), other = browser('Windows NT'), admin = browser('Windows NT');
   let room, people, live; const start = () => require('../lib/sessions').start(room.id, Date.now());
 
@@ -91,8 +91,9 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     assert.ok((await ok(prof('/classrooms/' + room.id))).students.every(s => !s.held && !s.present), 'the professor counts it only once it has ended');
     // A computer cannot be a student, even with a phone's sign-in.
     const lap = browser('Windows NT'); Object.assign(lap.jar, people[0].b.jar); assert.equal((await lap('/scan', scan(live))).data.code, 'phone'); assert.equal((await ok(lap('/me'))).user, null); assert.equal((await lap('/my/classes')).status, 401);
+    assert.match(await fetch(base.replace('/api', '/S'), { headers: { 'user-agent': 'Android Mobile' } }).then(r => r.text()), /scan\.js/, 'the capital link in the QR opens the scan page');
     const page = ua => fetch(base.replace('/api', '/student'), { headers: { 'user-agent': ua } }).then(r => r.text()); assert.match(await page('Windows NT'), /Open this on your phone/); assert.doesNotMatch(await page(UA), /Open this on your phone/);
-    const old = { code: qr.pack(live) + '.' + qr.sign(live, qr.step(Date.now()) - 6) }; assert.equal((await people[0].b('/scan', old)).status, 410);
+    const old = { code: qr.code(live, qr.step(Date.now()) - 6) }; assert.equal((await people[0].b('/scan', old)).status, 410);
   });
   const mark = (b, roll, present, x = {}) => b(`/sessions/${live}/marks`, { marks: [{ id: x.id || randomUUID(), roll, present, ...(x.undoes ? { undoes: x.undoes } : {}) }], reason: x.reason });
   const now = async roll => { const m = (await ok(prof('/sessions/' + live))).marks.find(m => m[0] === roll); return m ? m.slice(1).join('') : ''; };
@@ -158,10 +159,10 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     assert.equal((await ok(prof('/projector-password', { password: 'BLUE mango 42' }))).signed_out, 0); assert.ok((await ok(pc('/me', undefined, 'GET', X))).user);
     assert.ok((await ok(prof('/projector-password', { password: 'Green mango 43' }))).signed_out >= 1); assert.equal((await ok(pc('/me', undefined, 'GET', X))).user, null); assert.equal((await pc('/projector', { password: 'blue mango 42' })).status, 400);
   });
-  await t.test('100 typed entries match the export exactly', async () => {
+  await t.test('100 entries match the export exactly', async () => {
     const Marking = require('../public/js/marking'), id = await start(), s = await ok(prof('/sessions/' + id));
     const m = new Marking({ students: s.students, marks: s.marks, newId: randomUUID }), want = new Set();
-    for (let i = 1; i <= 100; i++) { const n = (i * 37) % 200 + 1, absent = i % 9 === 0; m.type((absent ? '-cs' : 'cs') + n); m.enter(); const r = 'UI24CS' + String(n).padStart(3, '0'); absent ? want.delete(r) : want.add(r); if (i % 13 === 0) { const b = m.batch(); m.saved(b, (await ok(prof(`/sessions/${id}/marks`, { marks: b }))).marks); } }
+    for (let i = 1; i <= 100; i++) { const n = (i * 37) % 200 + 1, absent = i % 9 === 0; const r = 'UI24CS' + String(n).padStart(3, '0'); if (absent) m.mark(r, false); else { m.type('cs' + n); m.enter(); } absent ? want.delete(r) : want.add(r); if (i % 13 === 0) { const b = m.batch(); m.saved(b, (await ok(prof(`/sessions/${id}/marks`, { marks: b }))).marks); } }
     const b = m.batch(); m.saved(b, (await ok(prof(`/sessions/${id}/marks`, { marks: b }))).marks); await ok(prof(`/sessions/${id}/end`, {}));
     const csv = (await ok(prof(`/sessions/${id}/csv`))).trim().split('\r\n').slice(1).map(l => l.split(','));
     assert.equal(csv.length, N + 1); assert.deepEqual(new Set(csv.filter(l => l[2] === 'Present').map(l => l[0])), want); assert.equal(m.count, want.size);
@@ -197,13 +198,37 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     await db.q("UPDATE sessions SET qr_closes_at = now() - interval '1 second' WHERE id = $1", [session]); assert.deepEqual(await now(61), [{ name: 'Maths', present: false, open: false }]);
     await ok(prof(`/sessions/${session}/end`, {})); assert.deepEqual(await now(60), []); assert.equal((await prof('/my/now')).status, 403);
   });
+  await t.test('scanning is open for 10 minutes, and adding 5 many times at once adds it once', async () => {
+    const c = (await ok(prof('/classrooms'))).find(x => x.name === 'Maths'), { session } = await ok(prof(`/classrooms/${c.id}/start`, {}));
+    const left = async () => (await db.one('SELECT extract(epoch FROM qr_closes_at - now())::float AS s FROM sessions WHERE id = $1', [session])).s, set = s => db.q("UPDATE sessions SET qr_closes_at = now() + $2 * interval '1 second' WHERE id = $1", [session, s]);
+    const near = async s => { const x = await left(); assert.ok(x <= s + 1 && x > s - 10, `${x} is not about ${s}`); }, press = async n => (await Promise.all(Array.from({ length: n }, () => prof(`/sessions/${session}/extend`, {})))).map(r => r.status).sort();
+    await near(600); assert.deepEqual(await press(5), Array(5).fill(409)); await near(600);
+    await set(200); assert.deepEqual(await press(1), [409]);
+    for (const [from, to] of [[170, 470], [-60, 300]]) { await set(from); assert.deepEqual(await press(20), [200, ...Array(19).fill(409)]); await near(to); }
+    await ok(prof(`/sessions/${session}/end`, {})); await set(-60); assert.deepEqual(await press(3), [409, 409, 409]);
+  });
+  await t.test('marking everyone needs the projector password, and leaves those already marked as they are', async () => {
+    const X = { 'x-nt-screen': 'projector' }, pc = browser('Windows NT'), go = (p, body) => pc(p, body, 'POST', X); await ok(go('/projector', { password: 'green mango 43' }));
+    const c = (await ok(prof('/classrooms'))).find(x => x.name === 'Maths'), { session } = await ok(go(`/classrooms/${c.id}/start`, {})), all = p => go(`/sessions/${session}/everyone`, p), rows = async () => (await ok(prof('/sessions/' + session))).marks;
+    const [gone, here] = (await ok(prof('/sessions/' + session))).students.map(s => s.roll); await ok(go(`/sessions/${session}/marks`, { marks: [{ id: crypto.randomUUID(), roll: gone, present: false }, { id: crypto.randomUUID(), roll: here, present: true }] }));
+    for (const p of [{}, { password: '' }, { password: 'green mango' }, { password: { a: 1 } }]) assert.equal((await all(p)).status, 400); assert.equal((await rows()).length, 2);
+    assert.equal((await other(`/sessions/${session}/everyone`, { password: 'green mango 43' })).status, 404); assert.equal((await people[60].b(`/sessions/${session}/everyone`, { password: 'green mango 43' })).status, 403);
+    const r = await ok(all({ password: 'Green mango 43' })), n = r.marks.length; assert.equal(r.all.length, n - 2); assert.deepEqual(r.marks.filter(m => !m[1]).map(m => m[0]), [gone]); assert.equal((await ok(all({ password: 'green mango 43' }))).all.length, 0);
+    await ok(go(`/sessions/${session}/marks`, { marks: r.all.map(a => ({ id: crypto.randomUUID(), roll: a.roll, present: false, undoes: a.id })) })); assert.equal((await rows()).length, 2);
+    for (let i = 0; i < 8; i++) await all({ password: 'guess ' + i }); assert.equal((await all({ password: 'green mango 43' })).status, 429);
+    await ok(go(`/sessions/${session}/end`, {})); assert.ok([404, 409].includes((await all({ password: 'green mango 43' })).status));
+  });
   await t.test('a professor can use an email code on a classroom PC, and it opens nothing else', async () => {
     const X = { 'x-nt-screen': 'projector' }, pc = browser('Windows NT'), go = (p, body) => pc(p, body, 'POST', X), left = async () => (await ok(pc('/me', undefined, 'GET', X))).user.left / 60e3;
     for (const email of ['admin@iiitsurat.ac.in', mail(rolls[0])]) assert.equal((await go('/code', { email })).status, 403);
     // Someone else on campus has used up the wrong passwords for new PCs. The email way still works.
     const prank = browser('Windows NT'); for (let i = 0; i < 40; i++) await prank('/projector', { password: 'wrong guess ' + i }); assert.equal((await go('/projector', { password: 'green mango 43' })).status, 429);
     const { request } = await ok(go('/code', { email: 'one@iiitsurat.ac.in' })); assert.equal((await ok(go('/code/verify', { request, code: codes.get('one@iiitsurat.ac.in') }))).next, 'projector');
-    assert.equal((await pc('/classrooms')).status, 401); assert.equal((await pc('/classrooms/' + room.id, undefined, 'GET', X)).status, 403); assert.ok(await left() <= 20);
+    assert.equal((await pc('/classrooms')).status, 401); assert.equal((await pc('/classrooms/' + room.id, undefined, 'GET', X)).status, 403); assert.ok(await left() <= 6);
+    // Using the screen keeps it open. Six unused minutes end it, even if the page was closed.
+    const age = m => db.q("UPDATE logins SET expires_at = expires_at - $1 * interval '1 minute' WHERE kind = 'projector' AND session_id IS NULL", [m]);
+    await age(4); assert.ok(await left() <= 2); await ok(go('/stay', {})); assert.ok(await left() > 5); assert.equal((await prof('/stay', {})).status, 403);
+    await age(7); assert.equal((await pc('/me', undefined, 'GET', X)).data.user, null); assert.equal((await go('/stay', {})).status, 401); await ok(go('/projector', { password: 'green mango 43' }));
     const begin = async () => (await ok(go(`/classrooms/${room.id}/start`, {}))).session, one = await begin(); assert.ok(await left() > 240);
     await ok(pc('/sessions/' + one, undefined, 'DELETE', X)); assert.ok(await left() <= 2, 'after discarding'); const two = await begin(); await ok(go(`/sessions/${two}/end`, {})); assert.ok(await left() <= 2, 'after ending');
     await ok(go('/projector', { password: 'green mango 43' })); // this PC is known now, so strangers' guesses no longer matter

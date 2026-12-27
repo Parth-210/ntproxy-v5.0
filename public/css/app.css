@@ -5,6 +5,8 @@
 *{box-sizing:border-box}
 html{background:var(--bg);-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}.link:active{opacity:.55}
 body{margin:0;min-height:100vh;min-height:100dvh;background:var(--wall) fixed;color:var(--ink);font:400 1rem/1.45 Inter,"SF Pro Display","Segoe UI",system-ui,Arial,sans-serif}
+/* Dragging or double-clicking never selects words by accident. Only what someone may want to copy can be selected: what they typed, and tables. */
+body{-webkit-user-select:none;user-select:none}input,textarea,td{-webkit-user-select:text;user-select:text}img,a{-webkit-user-drag:none;-webkit-touch-callout:none}
 h1,h2,h3,p{margin:0}h1,h2{font-weight:700;letter-spacing:-.025em;line-height:1.14;text-wrap:balance}
 button,input,textarea,select{font:inherit;color:inherit}
 button{cursor:pointer;border:0;background:none;padding:0}

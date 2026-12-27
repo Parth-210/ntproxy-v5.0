@@ -1,6 +1,6 @@
 // The camera zooms in by itself only when there really is a QR code in view.
 const { test } = require('node:test'), assert = require('node:assert'), QR = require('qrcode'), Finder = require('../public/js/finder');
-const W = 640, H = 1000, link = 'https://ntproxy.in/s#' + 'aZ3-'.repeat(5) + 'bc.' + 'Qw9_'.repeat(3);
+const W = 640, H = 1000, link = [{ data: 'HTTPS://NTPROXY.IN/S', mode: 'alphanumeric' }, { data: '#', mode: 'byte' }, { data: 'AZ3Q9'.repeat(7), mode: 'alphanumeric' }];
 // A room with a bright screen, drawn four times finer and averaged, so edges are as soft as a camera's.
 function room({ px = 0, x = W / 2, y = H / 2, turn = 0, noise = 10, text = link } = {}) {
   const out = new Uint8ClampedArray(W * H * 4), q = QR.create(text, { errorCorrectionLevel: 'M' }).modules, n = q.size, c = Math.cos(turn), s = Math.sin(turn); let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647 - .5;

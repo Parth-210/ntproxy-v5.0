@@ -43,7 +43,7 @@ select.field{appearance:none;padding-right:2.6rem;background:var(--inp) url("dat
 /* A font that keeps 0 and O, and l, I and 1 apart, because this gets typed on another computer */
 .secret{font-family:ui-monospace,"Cascadia Mono",Consolas,"Roboto Mono",Menlo,monospace;overflow-wrap:anywhere}#pwsay .secret{color:var(--ink);font-weight:600}
 .pwcard{display:flex;align-items:center;gap:.8rem 1.1rem;margin-top:1.4rem;padding:1rem 1.2rem;border-radius:1.25rem;background:var(--btn)}.pwcard .ic{width:3rem;height:3rem;flex:none;border-radius:99rem;background:var(--panel);color:var(--ac);display:flex;align-items:center;justify-content:center}.pwcard .ic svg{width:1.5rem}
-.pwcard .what{flex:1;min-width:0}.pwcard .what>b{display:block;font-size:1.125rem;line-height:1.35}.pwcard .what>.secret{font-size:1.75rem;line-height:1.3;user-select:all}.pwcard .link{min-height:1.5rem}.pwcard .tools{gap:.2rem 1.1rem;flex:none}.pwcard .btn.soft{background:var(--panel)}.pwcard .btn.soft:not(:disabled):hover{background:var(--key)}
+.pwcard .what{flex:1;min-width:0}.pwcard .what>b{display:block;font-size:1.125rem;line-height:1.35}.pwcard .what>.secret{font-size:1.75rem;line-height:1.3;-webkit-user-select:all;user-select:all}.pwcard .link{min-height:1.5rem}.pwcard .tools{gap:.2rem 1.1rem;flex:none}.pwcard .btn.soft{background:var(--panel)}.pwcard .btn.soft:not(:disabled):hover{background:var(--key)}
 .pwcard:empty{display:none}
 @media (max-width:640px){.pwcard{flex-wrap:wrap}.pwcard .what{flex:1 1 60%}.pwcard .tools,.pwcard>.btn{width:100%}.pwcard .tools .btn{flex:1}}
 

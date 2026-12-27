@@ -1,8 +1,10 @@
 const { q, one, tx } = require('../lib/db');
-const { h, fail, text, uuid, id } = require('../lib/http');
+const { h, fail, text, uuid, id, limiter } = require('../lib/http');
+const { randomUUID } = require('crypto');
 const { need, projectorKey, lock, unlock } = require('../lib/auth');
 const { readClassList, write, ROLL, clean } = require('../lib/csv');
 const { ahead } = require('../lib/qr');
+const { addMinutes, addWhenLeft } = require('../lib/config');
 const { reset } = require('../lib/passkeys');
 const S = require('../lib/sessions'), { counted } = S;
 const { dayTime, date } = require('../lib/time');
@@ -179,12 +181,28 @@ r.post('/sessions/:id/marks', screen, h(async req => {
   const found = new Set(saved.map(m => m.roll));
   return { marks: await marksOf(s.id), missing: marks.filter(m => !found.has(m.roll)).map(m => m.roll) };
 }));
-const AFTER = '2 minutes'; // how long a classroom PC can still open another classroom
+// Everyone nobody has marked yet, in one go. It asks for the projector password again, because the computer is open to the
+// whole class. Whoever is already present or absent stays as they are.
+const guesses = limiter(8, 10 * 60e3);
+r.post('/sessions/:id/everyone', need('professor', 'projector'), h(async req => {
+  const s = await S.open(req.user, uuid(req.params.id)); if (s.ended_at) fail(409, 'This session has ended.');
+  if (guesses.blocked(s.id)) fail(429, 'Too many wrong passwords. Mark the students one by one.');
+  const { projector_key: key } = await one('SELECT projector_key FROM professors WHERE id = $1', [req.user.id]);
+  if (!key) fail(409, 'Set a projector password on your NTProxy page first.');
+  if (projectorKey(req.body.password) !== key) { guesses.hit(s.id); fail(400, "That password isn't right.", 'wrong'); }
+  guesses.clear(s.id);
+  const all = (await q('SELECT roll FROM attendance WHERE session_id = $1 AND source IS NULL ORDER BY roll', [s.id])).map(a => ({ id: randomUUID(), roll: a.roll }));
+  if (all.length) await S.saveMarks(s.id, all.map(a => ({ ...a, present: true })), { source: 'professor', id: req.user.id, projector: req.user.kind === 'projector' });
+  return { all, marks: await marksOf(s.id) };
+}));
+const AFTER = '2 minutes'; // a classroom PC logs out when a session ends. If it can't, its sign-in still stops this soon
 r.post('/sessions/:id/extend', screen, h(async req => {
   const s = await S.open(req.user, uuid(req.params.id));
   if (s.ended_at) fail(409, 'This session has ended.');
-  await q(`UPDATE sessions SET qr_closes_at = greatest(qr_closes_at, now()) + interval '5 minutes' WHERE id = $1 AND ended_at IS NULL AND qr_closes_at < now() + interval '60 minutes'`, [s.id]);
-  return { ok: true };
+  // One statement, so pressing it many times at once still adds the time only once.
+  const [added] = await q(`UPDATE sessions SET qr_closes_at = greatest(qr_closes_at, now()) + $2 * interval '1 minute' WHERE id = $1 AND ended_at IS NULL AND qr_closes_at <= now() + $3 * interval '1 minute' RETURNING qr_closes_at`, [s.id, addMinutes, addWhenLeft]);
+  if (!added) fail(409, `You can add ${addMinutes} minutes when ${addWhenLeft} or less are left.`);
+  return { closes_in: added.qr_closes_at - Date.now() };
 }));
 r.post('/sessions/:id/end', screen, h(async req => {
   const s = await S.open(req.user, uuid(req.params.id));
