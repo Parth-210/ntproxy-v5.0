@@ -148,7 +148,7 @@
   const ONE = { students: 'student', professors: 'professor', admins: 'admin' };
   const off = p => (p.active ? '' : [' ', chip('Turned off', 'no')]), ACTIVE = { key: 'account', any: 'Any account', of: p => (p.active ? 'on' : 'off'), options: [['on', 'Turned on'], ['off', 'Turned off']] };
   async function people(kind) {
-    const l = await api('/admin/people/' + kind), adder = el('button.btn', { onclick: e => (kind === 'students' ? menu(e.currentTarget, [{ text: 'One student', svg: 'me', run: addOne }, { text: 'Many, from a CSV file', svg: 'people', run: addMany }]) : form(kind)) }, kind === 'students' ? 'Add students' : 'Add ' + ONE[kind]);
+    const l = await api('/admin/people/' + kind), adder = el('button.btn', { onclick: e => (kind === 'students' ? menu(e.currentTarget, [{ text: 'One student', svg: 'me', run: addOne }, { text: 'Many, from a file', svg: 'people', run: addMany }]) : form(kind)) }, kind === 'students' ? 'Add students' : 'Add ' + ONE[kind]);
     const copy = (what, k) => { const x = t.shown().map(p => p[k]); if (!x.length) return toast('There is nothing to copy.'); List.copy(x.join(k === 'email' ? ', ' : '\n'), `${many(x.length, what)} copied`); };
     const mails = el('button.btn.soft', { onclick: e => (kind === 'students' ? menu(e.currentTarget, [{ text: 'Copy emails', run: () => copy('email', 'email') }, { text: 'Copy roll numbers', run: () => copy('roll number', 'roll') }]) : copy('email', 'email')) }, kind === 'students' ? 'Copy' : 'Copy emails');
     const KINDS = {
@@ -184,14 +184,14 @@
   async function addMany() {
     let got = null; const box = el('div.enroll'), bad = err(), go = () => box.closest('dialog').querySelector('[type=submit]'), label = (t, on) => { go().textContent = t; go().disabled = !on; }, num = (n, t, k) => el('div' + (k ? '.' + k : ''), el('b.num', n), el('span', t));
     const paint = () => {
-      if (!got) { box.replaceChildren(Enroll.dropper('Drop the student list here', 'A CSV file with roll numbers and names. The email, batch and branch follow from each roll number. You see everything before it is saved.', async text => { got = await api('/admin/students/check', { body: { csv: text } }); paint(); }, bad), Enroll.howTo(), bad); return label('Add students', false); }
+      if (!got) { box.replaceChildren(Enroll.dropper('Drop the student list here', 'An Excel or CSV file with roll numbers and names. The email, batch and branch follow from each roll number. You see everything before it is saved.', async text => { got = await api('/admin/students/check', { body: { csv: text } }); paint(); }, bad), Enroll.howTo(), bad); return label('Add students', false); }
       const n = got.fresh.length, odd = got.fresh.filter(s => !s.sure).length;
       box.replaceChildren(el('div.tally', num(n, 'Ready to add', 'yes'), num(got.here.length, 'Already here'), num(got.problems.length, 'Rows with problems', got.problems.length ? 'bad' : '')),
         got.problems.length ? el('details.bad', el('summary', `${many(got.problems.length, 'row')} will be left out`), el('ul', got.problems.slice(0, 200).map(p => el('li', el('b', [p.line && `Row ${p.line}`, p.value].filter(Boolean).join(', ')), ' ', p.why)))) : '',
         odd ? el('p.mut', `${many(odd, 'student')} ${odd === 1 ? 'has' : 'have'} a branch code that is new here, so the branch stays empty.`) : '',
         ...(n ? NT.table({ rows: got.fresh, find: s => s.roll, cols: [{ h: 'Roll number', v: s => s.roll, s: s => s.roll }, { h: 'Name', v: s => s.name, s: s => s.name }, { h: 'Branch', v: s => group(s), c: 'opt-col' }, { h: 'Batch', v: s => s.admission_year, c: 'opt-col' }, { h: 'Email', v: s => s.email, c: 'opt-col' }] }).body : []), el('button.link', { type: 'button', onclick: () => { got = null; paint(); } }, 'Choose another file'), bad); label(n ? `Add ${many(n, 'student')}` : 'Nothing to add', n);
     };
-    const asking = ask('Add students from a CSV', box, [{ text: 'Cancel', kind: 'soft' }, { text: 'Add students', run: () => api('/admin/students/add', { body: { students: got.fresh.map(({ roll, name }) => ({ roll, name })) } }) }], 'tall'); paint();
+    const asking = ask('Add students from a file', box, [{ text: 'Cancel', kind: 'soft' }, { text: 'Add students', run: () => api('/admin/students/add', { body: { students: got.fresh.map(({ roll, name }) => ({ roll, name })) } }) }], 'tall'); paint();
     const r = await asking; if (r) { toast(`${many(r.added, 'student')} added`); route(); }
   }
   const REST = [['email', 'Email'], ['admission_year', 'Admission year'], ['program', 'Degree'], ['branch', 'Branch'], ['specialization', 'Specialization']], input = (n, v) => el('input.field', { 'aria-label': n, value: v ?? '', autocomplete: 'off', spellcheck: 'false' });

@@ -49,7 +49,7 @@ const Tour = (() => {
   }
 
   function students() {
-    const sheet = el('div.win.sheetw', el('header', el('i', 'X'), 'Sheet for Data Structures'), el('div.g', el('u'), el('span.hd', 'Roll No'), el('span.hd', 'Name'), PEOPLE.slice(0, 7).flatMap((p, i) => [el('u', String(i + 2)), el('span', p.roll), el('span', p.name)]))), file = el('div.filec', { svg: 'people' }, 'CSV');
+    const sheet = el('div.win.sheetw', el('header', el('i', 'X'), 'Sheet for Data Structures'), el('div.g', el('u'), el('span.hd', 'Roll No'), el('span.hd', 'Name'), PEOPLE.slice(0, 7).flatMap((p, i) => [el('u', String(i + 2)), el('span', p.roll), el('span', p.name)]))), file = el('div.filec', { svg: 'people' }, 'Excel');
     const n = el('em'), lines = PEOPLE.slice(0, 6).map(p => el('div.ln', el('b', p.roll), p.name, el('span', { svg: 'check', style: 'margin-left:auto;display:flex' }))), cls = el('div.win.classw', el('header', el('span', CLASS), n), lines), bar = el('i');
     const p = picture(() => { sheet.style.cssText = bar.style.cssText = ''; gone(file, ...lines); n.textContent = '0 students'; }, async m => {
       m.free(m.come(cls, 1000, { x: 30, y: 0 })); await m.come(sheet, 1000, { x: -30, y: 0 }); await m.wait(1100);
@@ -58,7 +58,7 @@ const Tour = (() => {
       await m.to(file, [{ transform: 'none', opacity: 1 }, { transform: 'translate(225px,-22px) rotate(4deg)', opacity: 1, offset: .55 }, { transform: 'translate(448px,0) scale(.55)', opacity: 0 }], 1700, { ease: EASE });
       lines.forEach((x, i) => m.free(m.come(x, 850, { y: 18, delay: i * 150 }))); for (let i = 1; i <= PEOPLE.length; i++) { n.textContent = `${i} students`; await m.wait(30 + i * 3); }
     }, sheet, cls, el('div.path', bar), file);
-    return { node: el('div.page', el('h1', 'Add everyone with one file'), el('p.lead', 'Use the student sheet you get for each subject, and save it as a CSV.'), el('p.best', Enroll.BEST), p.box, Enroll.howTo(), again(p.start)), start: p.start };
+    return { node: el('div.page', el('h1', 'Add everyone with one file'), el('p.lead', 'Use the student sheet you get for each subject, just as it is.'), el('p.best', Enroll.BEST), p.box, Enroll.howTo(), again(p.start)), start: p.start };
   }
 
   function password() {
@@ -127,7 +127,7 @@ const Tour = (() => {
   async function point() {
     document.documentElement.classList.remove('touring'); await ctx.home(); if (root || shut) return; const has = ctx.has(), $ = NT.$; scrollTo(0, 0); page().inert = true;
     const at = [[$('#main'), 'This is your dashboard', 'It stays on your own laptop, to manage and view attendance at any time. In class, attendance starts from the projector screen.', !(has.classes && has.password) && (() => el('div.two1', el('b', 'You only need to do two things here now'), el('span', { svg: 'plus' }, 'Add your classes'), el('span', { svg: 'key' }, 'Set your projector password')))],
-      [$('#new'), 'Add your classes here', 'When you have the student sheet for a subject, press New class. The CSV steps are shown there again.'],
+      [$('#new'), 'Add your classes here', 'When you have the student sheet for a subject, press New class. You can upload it there.'],
       has.password ? [$('#pw'), 'Your projector password', 'You type it on the classroom PC. It stays right here, so you can always look it up.'] : [$('#pw'), 'Set your projector password', 'Choose it before your first class. It stays right here, so you can always look it up.'],
       [$('#drawer [data-report]'), 'Something not working?', 'Press Report a problem and write what went wrong. You can add a screenshot too.']]; let i = 0;
     const spot = el('div.spot', { style: 'opacity:0' }), note = el('div.note1', { role: 'dialog', 'aria-label': 'Where to begin', tabindex: -1, style: 'opacity:0' }), shade = el('div.shade'); document.body.append(shade, spot, note);
