@@ -6,7 +6,7 @@
   const err = text => el('p.err', { role: 'alert', style: 'margin-top:.9rem' }, text);
   const round = n => el('span.done', { style: 'width:7rem;height:7rem;border-radius:99rem;background:var(--btn);color:var(--ac);display:inline-flex;align-items:center;justify-content:center' }, { svg: n });
   const link = (text, onclick) => el('button.link', { type: 'button', onclick }, text);
-  const put = (...x) => { main.replaceChildren(...x.flat().filter(Boolean)); main.querySelector('.done svg')?.setAttribute('width', '56'); main.querySelector('input')?.focus(); };
+  const put = (...x) => { main.classList.remove('tight'); main.replaceChildren(...x.flat().filter(Boolean)); main.querySelector('.done svg')?.setAttribute('width', '56'); main.querySelector('input')?.focus(); };
   const run = async (b, e, fn) => { b.disabled = true; e.textContent = ''; try { await fn(); } catch (x) { e.textContent = x.message; return x; } finally { b.disabled = false; } };
   // The code screen comes back if the phone closes this page while someone reads their email.
   const KEEP = 'nt-code', keep = v => { try { return v === undefined ? JSON.parse(sessionStorage.getItem(KEEP)) : v ? sessionStorage.setItem(KEEP, JSON.stringify(v)) : sessionStorage.removeItem(KEEP); } catch { return null; } };
@@ -43,7 +43,7 @@
     mine(); home();
   }
   // With the first failure the usual causes are listed too, and a second one is noted.
-  const helped = (e, more) => { let n = 0; const box = more && el('div', { hidden: true }, more()); if (box) e.after(box); return x => { if (!x || x.offline || x.quick) return; if (box) box.hidden = false; if (++n > 1) NT.note('Passkey failed twice: ' + x.message); }; };
+  const helped = (e, more) => { let n = 0; const box = more && el('div', { hidden: true }, more()); if (box) e.after(box); return x => { if (!x || x.offline || x.quick) return; if (box) { box.hidden = false; main.classList.add('tight'); } if (++n > 1) NT.note('Passkey failed twice: ' + x.message); }; };
   function setup() {
     if (!Passkey.works()) return put(Help.browser());
     const e = err(), b = el('button.btn.wide', 'Set up passkey'), lock = el('p.err', { role: 'status', hidden: true, style: 'margin-top:.9rem' }, Passkey.works() ? 'No screen lock or biometrics found. Set one up in phone settings.' : '');
