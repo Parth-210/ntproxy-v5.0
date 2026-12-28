@@ -18,3 +18,9 @@ test('the projector app opens on the password page', () => {
   assert.deepEqual([pc.id, pc.start_url, pc.scope, pc.display], ['/projector', '/projector', '/projector', 'standalone']); assert.equal(phone.start_url, '/student'); assert.notEqual(pc.name, phone.name);
   for (const x of [...pc.icons, ...phone.icons]) assert.ok(fs.existsSync(path.join(dir, x.src)), x.src);
 });
+// On the home screen it must not be mistaken for the student app.
+test('the admin page has its own name and icon', () => {
+  const dir = path.join(__dirname, '../public'), m = f => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')), a = m('admin.json'), phone = m('manifest.json');
+  assert.deepEqual([a.id, a.start_url, a.scope], ['/admin', '/admin', '/admin']); assert.notEqual(a.name, phone.name); assert.match(fs.readFileSync(path.join(dir, 'admin.html'), 'utf8'), /href="\/admin\.json"/);
+  for (const x of a.icons) { assert.ok(fs.existsSync(path.join(dir, x.src)), x.src); assert.ok(!phone.icons.some(y => y.src === x.src), x.src); }
+});
