@@ -5,7 +5,7 @@ const db = require('./lib/db');
 const QR = require('qrcode'), device = require('./lib/device'), { origin } = require('./lib/config');
 const { onError } = require('./lib/http');
 const { sameSite } = require('./lib/auth');
-const { files, keep } = require('./lib/files'), { dev } = require('./lib/config');
+const reports = require('./routes/reports'), { files, keep } = require('./lib/files'), { dev } = require('./lib/config');
 
 // packed: send the pages small. Off while working on them, so a change shows at once.
 function build({ packed = !dev } = {}) {
@@ -29,7 +29,7 @@ function build({ packed = !dev } = {}) {
   const api = express.Router();
   api.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }, sameSite, express.json({ limit: '1mb' }));
   api.use((req, res, next) => { req.body = req.body && typeof req.body === 'object' ? req.body : {}; next(); });
-  api.use(require('./routes/auth'), require('./routes/scan'));
+  api.use(require('./routes/auth'), require('./routes/scan'), reports);
   api.use('/admin', require('./routes/admin'));
   api.use(require('./routes/classes'));
   api.use((req, res) => res.status(404).json({ error: 'Not found.' }));
@@ -62,12 +62,14 @@ const tidy = async () => {
   for (const sql of [`DELETE FROM logins WHERE expires_at < now()`, `DELETE FROM challenges WHERE expires_at < now()`, `DELETE FROM email_codes WHERE sent_at < now() - interval '7 days'`,
     `UPDATE sessions SET ended_at = qr_closes_at WHERE ended_at IS NULL AND qr_closes_at < now() - interval '1 hour'`,
     // The classroom PC still showing one of those is signed out too.
-    `DELETE FROM logins WHERE kind = 'projector' AND session_id IN (SELECT id FROM sessions WHERE ended_at IS NOT NULL)`]) await db.q(sql);
+    `DELETE FROM logins WHERE kind = 'projector' AND session_id IN (SELECT id FROM sessions WHERE ended_at IS NOT NULL)`,
+    `DELETE FROM reports WHERE NOT typed AND at < now() - interval '60 days'`]) await db.q(sql);
 };
 async function main() {
   if (!require('./lib/mail').ready()) throw new Error('Email is not set up. Add the SES settings, see README.md.');
   db.connect();
   await db.one('SELECT 1 FROM students LIMIT 1');
+  await reports.ready().catch(e => console.error('Reports have no table:', e.message)); // attendance works without them
   setInterval(() => tidy().catch(e => console.error('Tidy failed:', e.message)), 10 * 60e3).unref();
   const port = process.env.PORT || 3000;
   const server = build().listen(port, () => console.log('NTProxy 5.0 is on port ' + port));

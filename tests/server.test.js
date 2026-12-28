@@ -18,6 +18,7 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
   const db = require('../lib/db'), { build } = require('../server'), qr = require('../lib/qr'), Phone = require('./phone'), codes = require('../lib/mail').capture();
   db.connect(url);
   await db.q('DROP SCHEMA public CASCADE'); await db.q('CREATE SCHEMA public'); await db.q(fs.readFileSync(path.join(__dirname, '../schema.sql'), 'utf8'));
+  await db.q('DROP TABLE reports'); for (let i = 0; i < 2; i++) await require('../routes/reports').ready(); // the live database got this table later, and every start asks again
   const N = 200, rolls = Array.from({ length: N }, (_, i) => 'UI24CS' + String(i + 1).padStart(3, '0')), mail = r => r.toLowerCase() + '@iiitsurat.ac.in';
   await db.q('INSERT INTO students (roll, name, email) SELECT x, $2 || x, lower(x) || $3 FROM unnest($1::text[]) x', [rolls, 'Student ', '@iiitsurat.ac.in']);
   await db.q(`INSERT INTO students (roll, name, email) VALUES ('UI24EC001','New Person','ui24ec001@iiitsurat.ac.in')`);
@@ -197,6 +198,22 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     // Nobody came, and the professor says it counts.
     await ok(set(prof, true)); assert.deepEqual(await seen(), [2, 1, -2, false]); await ok(set(prof, false)); assert.deepEqual(await seen(), [1, 1, 0, true]);
     assert.equal((await ok(prof('/sessions/' + good))).decided, null); await assert.rejects(db.q("INSERT INTO session_log (session_id, counts, source, actor_id) VALUES ($1, true, 'admin', 1)", [good]), /check/);
+  });
+  await t.test('anyone can report a problem, and only an admin reads them', async () => {
+    const student = people[5].b, nobody = browser(), list = async d => ok(admin('/admin/reports' + (d ? '?done=1' : ''))), before = (await ok(admin('/admin/overview'))).reports;
+    await ok(student('/report', { typed: true, text: '  It says \0the code has changed\ud83d ', page: '/student', size: '360x740', app: true, last: ['10:00 POST /scan: old', 7, null, 'x'.repeat(900)], role: 'admin', user_id: 1 }));
+    await ok(prof('/report', { typed: true, text: 'Download is slow', page: '/professor#class=1' })); await ok(nobody('/report', { typed: true, text: 'No code came', page: '/', contact: 'me@example.test' }));
+    await ok(student('/report', { text: 'Camera not allowed', page: '/student', ago: 3600e3 })); await ok(nobody('/report', { text: 'Camera not allowed', page: '/s', ago: 'x' }));
+    for (const x of [{ typed: true, text: '   ' }, { typed: true }, { text: {} }]) assert.equal((await student('/report', x)).status, 400);
+    const { typed, noted } = await list(); assert.deepEqual(typed.map(r => [r.name, r.role, r.contact]), [[null, null, 'me@example.test'], ['Prof One', 'professor', null], ['Student ' + rolls[5], 'student', null]]);
+    assert.equal(typed[2].text.slice(0, 28), 'It says the code has changed'); assert.equal(typed[2].roll, rolls[5]); assert.equal(typed[2].details.last[2].length, 200); assert.match(typed[2].details.ua, /Android/);
+    assert.equal(noted.length, 2); assert.ok(Date.now() - new Date(noted[1].at) > 3500e3); assert.equal((await ok(admin('/admin/overview'))).reports, before + 3);
+    for (const b of [student, prof, nobody]) { assert.ok([401, 403].includes((await b('/admin/reports')).status)); assert.ok([401, 403].includes((await b('/admin/reports', { ids: [typed[0].id], done: true })).status)); }
+    await ok(admin('/admin/reports', { ids: [typed[0].id, noted[0].id], done: true })); assert.equal((await list()).typed.length, 2); assert.equal((await list(true)).typed[0].id, typed[0].id); assert.equal((await list(true)).noted.length, 1);
+    await ok(admin('/admin/reports', { ids: [typed[0].id], done: false })); assert.equal((await list()).typed.length, 3);
+    const flood = await Promise.all(Array.from({ length: 25 }, () => people[6].b('/report', { typed: true, text: 'again', page: '/' }))); assert.equal(flood.filter(r => r.status === 200).length, 20); assert.equal(flood.filter(r => r.status === 429).length, 5);
+    // A missing table never stops the rest of the page.
+    await db.q('ALTER TABLE reports RENAME TO x'); assert.equal((await ok(admin('/admin/overview'))).reports, 0); await db.q('ALTER TABLE x RENAME TO reports');
   });
   await t.test('a lecture marked on paper is saved under its own day', async () => {
     const four = [70, 71, 72, 73].map(i => rolls[i]), c = await ok(prof('/classrooms', { name: 'Paper', students: four.map(roll => ({ roll })) })), url = `/classrooms/${c.id}/past`;

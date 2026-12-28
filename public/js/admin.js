@@ -1,8 +1,8 @@
 (() => {
   const { api, el, icon, $, ask, toast, when, menu, nothing } = NT, main = $('#main');
   const err = () => el('p.err', { role: 'alert', style: 'margin-top:.9rem' }), chip = (t, k) => el('span.chip' + (k ? '.' + k : ''), t), BY = { s: 'Scan', p: 'Professor', a: 'Admin' };
-  const PAGES = { overview: 'Overview', classrooms: 'Classrooms', lectures: 'Sessions', students: 'Students', professors: 'Professors', admins: 'Admins', resets: 'Passkey resets', changes: 'Admin changes' };
-  const ICON = { overview: 'home', classrooms: 'people', lectures: 'clock', students: 'cap', professors: 'me', admins: 'shield', resets: 'key', changes: 'edit' };
+  const PAGES = { overview: 'Overview', classrooms: 'Classrooms', lectures: 'Sessions', students: 'Students', professors: 'Professors', admins: 'Admins', resets: 'Passkey resets', changes: 'Admin changes', reports: 'Problems' };
+  const ICON = { overview: 'home', classrooms: 'people', lectures: 'clock', students: 'cap', professors: 'me', admins: 'shield', resets: 'key', changes: 'edit', reports: 'flag' };
   // cols: [heading, row => cell, right-aligned?, row => sort value]
   const table = (rows, cols, find, open, empty, place) => { const t = NT.table({ rows, cols: cols.map(([h, v, r, s]) => ({ h, v, r, s })), find, open, empty, place }); return { q: rows.length ? t.search : '', body: t.body }; };
   const { pct } = NT;
@@ -16,6 +16,7 @@
       const cell = (n, t, to) => el('a', { href: '#' + to }, el('b.num', n), el('span.mut', t)), live = l.filter(s => !s.ended_at), done = l.filter(s => s.counted).slice(0, 6);
       page('Overview', when(Date.now(), { weekday: 'long', day: 'numeric', month: 'long' }), null,
         o.resets ? el('div.livebar.ask', el('i', { svg: 'key' }), el('div', el('b', `${o.resets} passkey ${o.resets === 1 ? 'reset is' : 'resets are'} waiting`), el('p', 'These students cannot sign in until you decide.')), el('span.grow'), el('a.btn', { href: '#resets' }, 'Review')) : '',
+        o.reports ? el('div.livebar.ask', el('i', { svg: 'flag' }), el('div', el('b', `${o.reports} ${o.reports === 1 ? 'problem' : 'problems'} reported`), el('p', 'Written by students and professors.')), el('span.grow'), el('a.btn', { href: '#reports' }, 'Read')) : '',
         ...live.map(s => el('div.livebar', el('i.dot.on'), el('div', el('b', s.class), el('p', `${s.professor}, ${s.present} of ${s.total} present`)), el('span.grow'), el('a.btn.soft', { href: '#lectures=' + s.id }, 'View'))),
         el('div.stats', cell(o.students, 'Students', 'students'), cell(o.professors, 'Professors', 'professors'), cell(o.classrooms, 'Classrooms', 'classrooms'), cell(o.lectures, 'Sessions', 'lectures')),
         el('div.stats', el('div', el('b.num', pct(o.students_ready, o.students) || '0%'), el('span.mut', `${o.students_ready} of ${o.students} students have set up a phone`), el('div.meter', el('i', { style: `width:${pct(o.students_ready, o.students) || 0}` }))), el('div', el('b.num', pct(m.scan || 0, all) || '0%'), el('span.mut', `of present marks came from scans. ${m.professor || 0} by professors, ${m.admin || 0} by admins`), el('div.meter', el('i', { style: `width:${pct(m.scan || 0, all) || 0}` })))),
@@ -46,6 +47,21 @@
       const t = table(await api('/admin/changes'), [['When', c => when(c.at)], ['Admin', c => c.by], ['Student', c => c.roll || 'Whole session'], ['Class', c => `${c.class}, ${when(c.started_at)}`], ['Changed to', c => (c.roll ? chip(c.present ? 'Present' : 'Absent', c.present ? 'ok' : 'no') : chip(c.counts ? 'Restored' : 'Archived'))], ['Reason', c => c.reason]], c => `${c.by} ${c.roll || 'whole session'} ${c.class} ${c.reason}`, null, nothing('edit', 'No admin changes', 'If an admin changes attendance, who did it and why is kept here for good.'), 'Search admin, student or class');
       page('Admin changes', 'Every attendance change made by an admin. Professors see the ones in their own classes.', null, el('div.filters', t.q), t.body);
     }
+  };
+  /* What went wrong for people: what they wrote, and what the pages noted by themselves */
+  const WHERE = { '/': 'Login', '/index': 'Login', '/student': 'Student app', '/s': 'Scan result', '/professor': 'Professor dashboard', '/projector': 'Projector', '/admin': 'Admin' };
+  const where = p => { const [a, b] = p.split('#'); return (WHERE[a] || a) + (b ? ', ' + b.replace('=', ' ') : ''); };
+  const device = ({ ua = '', size, app }) => { const f = re => re.exec(ua)?.[1]?.split(/[._]/)[0], b = [['Edge', /Edg(?:A|iOS)?\/([\d.]+)/], ['Samsung Internet', /SamsungBrowser\/([\d.]+)/], ['Opera', /OPR\/([\d.]+)/], ['Firefox', /(?:Firefox|FxiOS)\/([\d.]+)/], ['Chrome', /(?:Chrome|CriOS)\/([\d.]+)/], ['Safari', /Version\/([\d.]+)/]].find(([, re]) => re.test(ua));
+    return [/iPhone|iPad/.test(ua) ? `iPhone, iOS ${f(/OS ([\d_]+)/) || ''}` : /Android/.test(ua) ? `Android ${f(/Android ([\d.]+)/) || ''}` : /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'Mac' : 'Unknown device', b && `${b[0]} ${f(b[1])}`, size, app && 'installed app'].filter(Boolean).join(', '); };
+  const person = r => r.name ? `${r.name}${r.roll ? ', ' + r.roll : r.role === 'professor' ? ', professor' : ''}` : r.contact || 'Not logged in';
+  views.reports = async id => {
+    const done = id === 'done', { typed, noted } = await api(`/admin/reports?done=${done ? 1 : 0}`), groups = new Map(); for (const r of noted) groups.set(r.text, [...(groups.get(r.text) || []), r]);
+    const mark = (ids, b) => { const free = NT.spin(b); return api('/admin/reports', { body: { ids, done: !done } }).then(() => { toast(done ? 'Moved back' : 'Marked done'); route(); }, x => { toast(x.message); free(); }); };
+    const btn = ids => el('button.btn.soft.small', { onclick: e => mark(ids, e.currentTarget) }, done ? 'Move back' : 'Done');
+    const people = l => new Set(l.map(r => (r.role ? r.role + r.user_id : r.contact || r.details.ua))).size;
+    page('Problems', done ? 'Marked done' : `${typed.length} reported, ${groups.size} noticed by itself`, [el('a.btn.soft', { href: done ? '#reports' : '#reports=done' }, done ? 'Back to open' : 'Show done')],
+      el('h2.sec', 'Reported by people'), typed.length ? el('div.probs', typed.map(r => el('article.prob', el('div.top', el('div', el('b', person(r)), el('small', [r.email || '', when(r.at)].filter(Boolean).join(', '))), btn([r.id])), el('p.said', r.text), el('small', `${where(r.page)}. ${device(r.details)}`), r.details.last?.length ? el('details', el('summary', 'What went wrong just before'), r.details.last.map(x => el('small', x))) : ''))) : el('p.mut', { style: 'margin-top:.8rem' }, done ? 'Nothing marked done yet.' : 'Nobody has reported a problem.'),
+      el('h2.sec', 'Noticed by itself'), groups.size ? el('div.probs', [...groups].sort((a, b) => people(b[1]) - people(a[1])).map(([text, l]) => el('article.prob', el('div.top', el('div', el('b', text), el('small', `${people(l)} ${people(l) === 1 ? 'person' : 'people'}, ${l.length} ${l.length === 1 ? 'time' : 'times'}, last ${when(l[0].at)}`)), btn(l.map(r => r.id))), el('details', el('summary', 'Who and where'), l.slice(0, 50).map(r => el('small', `${person(r)}. ${when(r.at)}. ${where(r.page)}. ${device(r.details)}`)))))) : el('p.mut', { style: 'margin-top:.8rem' }, done ? 'Nothing marked done yet.' : 'Nothing has gone wrong by itself.'));
   };
   // A session that counts for nobody says so wherever it is listed.
   const tag = s => (s.counted || !s.ended_at ? '' : chip(s.archived ? 'Archived' : 'Not counted'));

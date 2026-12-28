@@ -180,3 +180,17 @@ CREATE TABLE reset_requests (
   decided_at TIMESTAMPTZ
 );
 CREATE UNIQUE INDEX one_pending_reset ON reset_requests(student_id) WHERE status = 'pending';
+
+-- What went wrong for someone. role and user_id are empty when nobody was signed in.
+CREATE TABLE reports (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  typed BOOLEAN NOT NULL, -- true: written by the person. false: noted by the page by itself
+  text TEXT NOT NULL,
+  page TEXT NOT NULL,
+  role TEXT,
+  user_id BIGINT,
+  contact TEXT,
+  details JSONB NOT NULL,
+  done_at TIMESTAMPTZ
+);

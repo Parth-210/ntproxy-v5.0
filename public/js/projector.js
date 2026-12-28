@@ -86,7 +86,7 @@
     const k = (key, text) => el('span', el('kbd', key), text); $('#room-keys').replaceChildren(...(ready().length > 1 ? [k('↑ ↓', 'Choose')] : []), k('Enter', 'live' in b.dataset ? 'Continue' : 'Start'));
   }
   document.addEventListener('keydown', e => {
-    if ($('#p-choose').hidden || e.ctrlKey || e.metaKey || e.altKey) return;
+    if ($('#p-choose').hidden || document.querySelector('dialog[open]') || e.ctrlKey || e.metaKey || e.altKey) return;
     const all = ready(), on = $('#rooms .on'), step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (step && all.length) { e.preventDefault(); const b = all[(all.indexOf(on) + step + all.length) % all.length]; b.focus(); b.scrollIntoView({ block: 'nearest' }); }
     else if (e.key === 'Enter' && !e.target.closest?.('.bar button')) { e.preventDefault(); if (!e.repeat) on?.click(); }

@@ -29,7 +29,7 @@
   let drag = null, dragged = 0; const roomy = n => n.scrollHeight > n.clientHeight + 1;
   document.addEventListener('pointerdown', e => {
     drag = null; if (e.button || !e.isPrimary || !e.target.closest) return; const q = e.target.closest('dialog[open]:not(.bye)'), b = { x: e.clientX, y: e.clientY, p: [] };
-    if (q) { if (e.target !== q && !roomy(q) && !e.target.closest('input')) drag = { ...b, n: q, size: q.offsetHeight, up: true, move: y => { q.style.animation = 'none'; q.style.transition = 'none'; q.style.transform = `translate3d(0,${100 * y}%,0)`; }, end: shut => { q.style.transition = shut ? '' : `transform .3s ${EASE}`; q.style.transform = ''; if (shut) q.shut(); } }; }
+    if (q) { if (e.target !== q && !roomy(q) && !e.target.closest('input,textarea')) drag = { ...b, n: q, size: q.offsetHeight, up: true, move: y => { q.style.animation = 'none'; q.style.transition = 'none'; q.style.transform = `translate3d(0,${100 * y}%,0)`; }, end: shut => { q.style.transition = shut ? '' : `transform .3s ${EASE}`; q.style.transform = ''; if (shut) q.shut(); } }; }
     else if (sheet.contains(e.target)) { if (!roomy(sheet)) drag = { ...b, n: sheet, size: sheet.offsetHeight, up: true, move: y => lift(y / 1.05, 0), end: (shut, ms) => shut ? leave(ms) : lift(0, MS) }; }
     else if (layer && detail.contains(e.target)) drag = { ...b, n: detail, size: innerWidth, move: x => slide(Math.min(1, x), 0), end: (shut, ms) => shut ? leave(ms) : slide(0, MS) };
   });
@@ -137,7 +137,7 @@
     const allowed = async () => { try { return await navigator.permissions.query({ name: 'camera' }); } catch { return null; } };
     async function blocked(x) {
       const p = mine.perm = await allowed(), system = /system/i.test(x.message), can = !system && p?.state === 'prompt'; if (mine.off) return;
-      if (p) p.onchange = () => { if (!mine.off && p.state !== 'denied') open('scan'); }; // allowed in the settings: carry on by itself
+      NT.note(system ? 'Camera turned off for the browser in the phone settings' : 'Camera not allowed'); if (p) p.onchange = () => { if (!mine.off && p.state !== 'denied') open('scan'); }; // allowed in the settings: carry on by itself
       loud('camera', 'Allow the camera', "NTProxy can't scan without it, so you can't be marked present.", can && !Help.ios ? '' : Help.camera(system), el('button.btn', { onclick: () => (Help.ios ? location.reload() : open('scan')) }, can || Help.ios ? 'Allow camera' : "I've allowed it")); navigator.vibrate?.([120, 80, 120]);
     }
     let read = await reader(); if (mine.off) return;
@@ -149,7 +149,7 @@
     // Coming straight back, the phone may not have let go of the camera yet, or may not list it for a moment, so it is asked again.
     const ask = async n => { try { return await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } }); } catch (x) { if (!n || mine.off || !['NotReadableError', 'AbortError', 'NotFoundError'].includes(x.name)) throw x; await new Promise(r => setTimeout(r, 250)); return ask(n - 1); } };
     try { mine.stream = await ask(6); clearTimeout(waiting); }
-    catch (x) { mine.done = true; clearTimeout(waiting); if (mine.off) return; return x.name === 'NotAllowedError' ? blocked(x) : say('The camera did not start', "Close other apps using it, or use your phone's camera app.", again); }
+    catch (x) { mine.done = true; clearTimeout(waiting); if (mine.off) return; if (x.name !== 'NotAllowedError') NT.note('The camera did not start: ' + x.name); return x.name === 'NotAllowedError' ? blocked(x) : say('The camera did not start', "Close other apps using it, or use your phone's camera app.", again); }
     if (mine.off) return mine.stream.getTracks().forEach(t => t.stop());
     mine.stream.getVideoTracks()[0].onended = () => { if (!mine.off) open('scan'); }; // a call or another app took the camera, or it was blocked meanwhile
     const v = el('video', { playsinline: true, muted: true, autoplay: true }); v.muted = true; v.srcObject = mine.stream; const z = zoomer(v, mine.stream.getVideoTracks()[0], box), note = el('p.note', { role: 'status', hidden: true });
@@ -195,7 +195,7 @@
     }
   }
   const box = mine => mine === cam && main.querySelector('.cam video'); // its last picture stays behind the result
-  function trouble() { sheet.replaceChildren(el('div.found.fresh', el('span.badge', { svg: 'scan' }), el('h1', "Can't scan?"), Help.scan(), el('button.btn.wide', { onclick: () => leave(MS) }, 'Scan again'))); rise(() => open('scan')); }
+  function trouble() { sheet.replaceChildren(el('div.found.fresh', el('span.badge', { svg: 'scan' }), el('h1', "Can't scan?"), Help.scan(), el('button.btn.wide', { onclick: () => leave(MS) }, 'Scan again'), NT.tell())); rise(() => open('scan')); NT.note('Pressed "Can\'t scan?"'); }
   // An ordinary QR code: a link opens only when tapped, with the site's real name in bold. It never touches attendance.
   let closed = { text: '', at: 0 };
   function other(text) {
@@ -208,7 +208,7 @@
     Result.onward(d.querySelector('.btn.wide'), sheet, mine, () => { if (layer !== top) return; leave(MS); main.inert = tabs.inert = true; setTimeout(() => { if (!layer) main.inert = tabs.inert = false; }, 600); }); // a late tap on Done must not press what is behind it
   }
 
-  const load = async (title, get, draw) => { const mine = turn, ready = waiting = NT.loading(main, 4); try { const d = await get(); if (mine !== turn) return; ready(); main.replaceChildren(self(), el('h1', title), ...draw(d)); if (just) reward(d); } catch (x) { if (mine !== turn) return; ready(); if (x.status === 401) return location.replace('/'); main.replaceChildren(self(), el('h1', title), NT.nothing('x', 'This did not load', x.message, el('button.btn.soft', { onclick: () => load(title, get, draw) }, 'Try again'))); } };
+  const load = async (title, get, draw) => { const mine = turn, ready = waiting = NT.loading(main, 4); try { const d = await get(); if (mine !== turn) return; ready(); main.replaceChildren(self(), el('h1', title), ...draw(d), NT.tell()); if (just) reward(d); } catch (x) { if (mine !== turn) return; ready(); if (x.status === 401) return location.replace('/'); main.replaceChildren(self(), el('h1', title), NT.nothing('x', 'This did not load', x.message, el('button.btn.soft', { onclick: () => load(title, get, draw) }, 'Try again')), NT.tell()); } };
   // What the college's minimum means in sessions, in a few words. The colour hints at it: enough, a little short, or under half.
   const brief = c => !c.held ? '' : c.spare > 0 ? `Can miss ${c.spare} more` : c.spare < 0 ? `Attend the next ${c.spare === -1 ? 'one' : -c.spare} to reach ${c.min}%` : c.present < c.held ? `One more miss drops you below ${c.min}%` : '', hint = c => 100 * c.present >= c.min * c.held ? 'hi' : c.present * 2 >= c.held ? 'mid' : 'low';
   // Every session so far gets a star and the app's own blue.
@@ -246,8 +246,8 @@
   function classes() {
     const draw = list => (list.length ? [Install.due() ? invite(classes, el('button.link', { onclick: () => { Install.later(); classes(); } }, 'Not now')) : '', ...total(list), ...sorted(list).map(c => el('button.panel.card.cls' + (perfect(c) ? '.pf' : ''), { 'data-c': c.id, onclick: () => one(c) }, el('span.two', el('b', c.name), el('b' + (perfect(c) ? '.star' : ''), perfect(c) && { svg: 'star' }, c.held ? Math.round(100 * c.present / c.held) + '%' : ''), el('span.mut', c.professor), el('span.mut', c.held ? `${c.present} of ${c.held}` : 'No sessions yet')), c.held ? el('span.meter', el('i.' + tone(c), { style: `width:${100 * c.present / c.held}%` })) : '', perfect(c) || brief(c) ? el('span.mut.say', tell(c)) : ''))] : [NT.nothing('people', 'No classes yet', `Your professor adds you with your roll number, ${me.roll}.`)]);
     if (!known || asking) return load('Attendance', fetchClasses, draw);
-    const mine = turn, was = JSON.stringify(known); main.replaceChildren(self(), el('h1', 'Attendance'), ...draw(known)); if (just) reward(known); if (Date.now() - knownAt < 5000) return;
-    fetchClasses().then(l => { if (mine === turn && JSON.stringify(l) !== was) main.replaceChildren(self(), el('h1', 'Attendance'), ...draw(l)); }, x => { if (mine !== turn) return; if (x.status === 401) location.replace('/'); else NT.toast(x.message); });
+    const mine = turn, was = JSON.stringify(known); main.replaceChildren(self(), el('h1', 'Attendance'), ...draw(known), NT.tell()); if (just) reward(known); if (Date.now() - knownAt < 5000) return;
+    fetchClasses().then(l => { if (mine === turn && JSON.stringify(l) !== was) main.replaceChildren(self(), el('h1', 'Attendance'), ...draw(l), NT.tell()); }, x => { if (mine !== turn) return; if (x.status === 401) location.replace('/'); else NT.toast(x.message); });
   }
   const total = l => { const held = l.reduce((n, c) => n + c.held, 0), n = l.reduce((a, c) => a + c.present, 0); const all = n === held && l.some(perfect); return held && l.length > 1 ? [el('div.sum', el('b.num.' + (all ? 'full' : hint({ present: n, held, min: l[0].min })), Math.round(100 * n / held) + '%'), el('span.mut', `${n} of ${held} sessions`)), all ? el('p.all.star', { svg: 'star' }, 'Perfect in every class') : ''] : []; };
   // What is already known shows at once. The sessions fill in below when they arrive.

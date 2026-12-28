@@ -40,7 +40,7 @@
     mine(); home();
   }
   // After a second failure the usual causes are listed, not only the error.
-  const helped = (e, more) => { let n = 0; const box = el('div', { hidden: true }, more()); e.after(box); return x => { if (x && !x.offline && ++n > 1) box.hidden = false; }; };
+  const helped = (e, more) => { let n = 0; const box = el('div', { hidden: true }, more()); e.after(box); return x => { if (x && !x.offline && ++n > 1) { box.hidden = false; NT.note('Passkey failed twice: ' + x.message); } }; };
   function setup() {
     if (!Passkey.works()) return put(Help.browser());
     const e = err(), b = el('button.btn.wide', 'Set up passkey'), lock = el('p.err', { role: 'status', hidden: true, style: 'margin-top:.9rem' }, Passkey.works() ? 'No screen lock or biometrics found. Set one up in phone settings.' : '');

@@ -80,3 +80,6 @@ dialog[open]{animation:pop .2s cubic-bezier(.2,.9,.3,1.1)}dialog[open]::backdrop
 /* #023047 is the exact blue. It vanishes on dark, so there NT is white, and so are the main buttons. */
 :root{--nt:#023047;--proxy:#667085}:root[data-theme=dark]{--nt:#fff;--proxy:#9a9aa1}.name{white-space:nowrap;color:var(--proxy)}.nt{color:var(--nt);font-weight:800}.btn .name,.btn .nt{color:inherit}#toast .name{color:inherit}#toast .nt{color:#6cc5ef}:root[data-theme=dark] #toast .nt{color:#023047}
 .wordmark{display:flex;align-items:center;justify-content:center;gap:.7rem;font-size:1.35rem;font-weight:700;letter-spacing:-.03em}.siteqr{background:#fff;padding:14px;border-radius:1.25rem;margin:1.6rem 0 .8rem;box-shadow:var(--shadow)}
+/* Report a problem: small, at the end of every page */
+.tell{display:inline-flex;align-items:center;gap:.45rem;min-height:2.4rem;padding:0 .95rem;border-radius:99rem;background:var(--btn);color:var(--mut);font-size:.8125rem;font-weight:600}.tell:hover{color:var(--ink)}.tell svg{width:1rem;flex:none}.lock>.tell{flex:none;margin:1rem 0 -1.25rem}
+dialog.report .field{margin-top:1rem}dialog.report textarea{resize:none;line-height:1.45;padding:.8rem 1.1rem}dialog.report .mut{margin-top:.6rem}dialog.report .err:not(:empty){margin-top:.8rem}
