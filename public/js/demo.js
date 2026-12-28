@@ -4,7 +4,7 @@
   const ROLE = document.currentScript.dataset.as, real = sessionStorage, KEY = 'nt-demo', DAY = 864e5, MIN = 6e4, LIVE = 10 * MIN, lib = window.LIB, min = 75;
   // The example leaves no trace: only the light or dark choice is read, and what the page wants to remember lasts until it closes.
   const theme = (() => { try { return localStorage.getItem('nt-theme'); } catch { return null; } })();
-  for (const store of ['localStorage', 'sessionStorage']) { const m = new Map([['nt-theme', theme], ['nt-installed', '1'], ['nt-tour', 'done'], ['nt-projector-app', '1']]); Object.defineProperty(window, store, { value: { getItem: k => m.get(k) ?? null, setItem: (k, v) => { m.set(k, String(v)); }, removeItem: k => { m.delete(k); } } }); }
+  for (const store of ['localStorage', 'sessionStorage']) { const m = new Map([['nt-theme', theme], ['nt-installed', '1'], ['nt-tour', 'done'], ['nt-hints', 'all'], ['nt-projector-app', '1']]); Object.defineProperty(window, store, { value: { getItem: k => m.get(k) ?? null, setItem: (k, v) => { m.set(k, String(v)); }, removeItem: k => { m.delete(k); } } }); }
   const own = (o, k, value) => Object.defineProperty(o, k, { value, configurable: true });
   own(navigator, 'serviceWorker', undefined); addEventListener('beforeinstallprompt', e => { e.preventDefault(); e.stopImmediatePropagation(); });
   const uuid = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0'), iso = t => new Date(t).toISOString();
