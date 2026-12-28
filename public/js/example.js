@@ -1,6 +1,6 @@
 // The invented class of the walkthrough and its practice screen. Nobody here is real, and the server knows none of it.
 const EXAMPLE = {
-  name: 'Data Structures CSE', password: 'purple lamp 42',
+  name: 'Data Structures CSE', password: 'cricket42',
   students: 'Aarav Shah,Meera Joshi,Yash Verma,Kavya Gupta,Om Jain,Ritika Rao,Rohan Desai,Sneha Bhatt,Nikhil Mishra,Neha Thakkar,Tejas Kulkarni,Isha Reddy,Dev Patel,Ananya Nair,Harsh Mehta,Pooja Iyer,Arjun Singh,Diya Kapoor,Karan Malhotra,Riya Sinha,Vivek Tiwari,Simran Kaur,Aditya Bose,Tanvi Pillai'.split(',').map((name, i) => ({ roll: 'UI25CS' + String(i + 1).padStart(2, '0'), name })),
   absent: [6, 11, 18], // whose phones never scan; the second one is marked by hand
   // QR codes made up for the picture. Scanning one does nothing.
