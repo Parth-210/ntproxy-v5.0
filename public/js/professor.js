@@ -77,7 +77,8 @@
   /* Home: everything in numbers, each class with its download, the latest sessions and who comes least */
   async function home(hash) {
     const o = await api('/overview'); if (location.hash !== hash) return; document.title = 'NTProxy'; min = o.min;
-    if (unseen()) { if (o.classes.some(c => c.sessions)) NT.saved('nt-tour', 'done'); else if (!shown && !phone.matches) { shown = true; await Promise.race([guide(Number(NT.saved('nt-tour'))).catch(() => {}), new Promise(r => setTimeout(r, 1200))]); if (location.hash !== hash) return; } }
+    // Whoever already has sessions needs no walkthrough, except in the example, which asks for it every time.
+    if (unseen()) { if (NT.saved('nt-tour') !== 'again' && o.classes.some(c => c.sessions)) NT.saved('nt-tour', 'done'); else if (!shown && !phone.matches) { shown = true; await Promise.race([guide(Number(NT.saved('nt-tour')) || 0).catch(() => {}), new Promise(r => setTimeout(r, 1200))]); if (location.hash !== hash) return; } }
     const was = JSON.stringify(o); follow(o.sessions.some(s => !s.ended_at) ? 5000 : 20000, async () => { try { const n = JSON.stringify(await api('/overview')); if (location.hash === hash && n !== was && !busy()) route(); } catch {} });
     if (!o.classes.length) return first(o.archived);
     const sum = k => o.classes.reduce((n, c) => n + c[k], 0), num = (n, t) => el('div', el('b.num', n), el('span', t)), on = c => o.sessions.find(s => !s.ended_at && s.classroom === c.id), several = o.classes.length > 1;
