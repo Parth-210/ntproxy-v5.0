@@ -55,9 +55,10 @@ r.post('/resets/:id', h(req => tx(async run => {
 })));
 
 // What people reported, and what the pages noted by themselves.
-r.get('/reports', h(async req => { const get = (typed, n) => q(`SELECT r.*, COALESCE(s.name, p.name, a.name) AS name, COALESCE(s.email, p.email, a.email) AS email, s.roll FROM reports r
+r.get('/reports', h(async req => { const get = (typed, n) => q(`SELECT r.*, COALESCE(s.name, p.name, a.name) AS name, COALESCE(s.email, p.email, a.email) AS email, s.roll, ARRAY(SELECT n FROM report_images WHERE report_id = r.id ORDER BY n) AS photos FROM reports r
     LEFT JOIN students s ON r.role = 'student' AND s.id = r.user_id LEFT JOIN professors p ON r.role = 'professor' AND p.id = r.user_id LEFT JOIN admins a ON r.role = 'admin' AND a.id = r.user_id
   WHERE r.typed = $1 AND (r.done_at IS NOT NULL) = $2 ORDER BY r.at DESC LIMIT $3`, [typed, req.query.done === '1', n]); const [typed, noted] = await Promise.all([get(true, 300), get(false, 1000)]); return { typed, noted }; }));
+r.get('/reports/:id/photo/:n', h(async (req, res) => { const x = await one('SELECT data FROM report_images WHERE report_id = $1 AND n = $2', [id(req.params.id), id(req.params.n)]) || fail(404, 'Not found.'); res.set('Cache-Control', 'private, max-age=86400').type('jpeg').send(x.data); }));
 r.post('/reports', h(async req => { const ids = (Array.isArray(req.body.ids) ? req.body.ids : []).slice(0, 1000).map(id); await q(`UPDATE reports SET done_at = CASE WHEN $2 THEN now() END WHERE id = ANY($1::bigint[])`, [ids, req.body.done === true]); return { ok: true }; }));
 
 r.get('/people/:kind', h(req => { const k = kind(req), t = req.params.kind; return q(`SELECT p.id, p.name, p.email, p.active${k.role === 'student' ? ', p.roll, p.admission_year, p.program, p.branch, p.specialization, EXISTS (SELECT 1 FROM passkeys WHERE student_id = p.id) AS ready' : ''} FROM ${t} p ORDER BY ${k.role === 'student' ? 'p.roll' : 'p.name'}`); }));

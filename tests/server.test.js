@@ -18,7 +18,7 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
   const db = require('../lib/db'), { build } = require('../server'), qr = require('../lib/qr'), Phone = require('./phone'), codes = require('../lib/mail').capture();
   db.connect(url);
   await db.q('DROP SCHEMA public CASCADE'); await db.q('CREATE SCHEMA public'); await db.q(fs.readFileSync(path.join(__dirname, '../schema.sql'), 'utf8'));
-  await db.q('DROP TABLE reports'); for (let i = 0; i < 2; i++) await require('../routes/reports').ready(); // the live database got this table later, and every start asks again
+  await db.q('DROP TABLE report_images, reports'); for (let i = 0; i < 2; i++) await require('../routes/reports').ready(); // the live database got this table later, and every start asks again
   const N = 200, rolls = Array.from({ length: N }, (_, i) => 'UI24CS' + String(i + 1).padStart(3, '0')), mail = r => r.toLowerCase() + '@iiitsurat.ac.in';
   await db.q('INSERT INTO students (roll, name, email) SELECT x, $2 || x, lower(x) || $3 FROM unnest($1::text[]) x', [rolls, 'Student ', '@iiitsurat.ac.in']);
   await db.q(`INSERT INTO students (roll, name, email) VALUES ('UI24EC001','New Person','ui24ec001@iiitsurat.ac.in')`);
@@ -212,6 +212,12 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     await ok(admin('/admin/reports', { ids: [typed[0].id, noted[0].id], done: true })); assert.equal((await list()).typed.length, 2); assert.equal((await list(true)).typed[0].id, typed[0].id); assert.equal((await list(true)).noted.length, 1);
     await ok(admin('/admin/reports', { ids: [typed[0].id], done: false })); assert.equal((await list()).typed.length, 3);
     const flood = await Promise.all(Array.from({ length: 25 }, () => people[6].b('/report', { typed: true, text: 'again', page: '/' }))); assert.equal(flood.filter(r => r.status === 200).length, 20); assert.equal(flood.filter(r => r.status === 429).length, 5);
+    // Photos: only real JPEGs, at most three, and only an admin can open them.
+    const pic = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(500, 7)]).toString('base64'), svg = Buffer.from('<svg onload=alert(1)>'.padEnd(300)).toString('base64');
+    await ok(people[7].b('/report', { typed: true, text: '', page: '/', photos: [svg, pic, 7] })); await ok(nobody('/report', { typed: true, text: 'four', page: '/', photos: [pic, pic, pic, pic] })); assert.equal((await nobody('/report', { typed: true, text: '', page: '/', photos: [svg] })).status, 400);
+    const [four, only] = (await list()).typed; assert.equal(only.text, 'Photo only'); assert.deepEqual([only.photos, four.photos], [[0], [0, 1, 2]]);
+    const at = `/admin/reports/${only.id}/photo/0`, raw = await fetch(base + at, { headers: { 'user-agent': 'Windows NT', cookie: Object.entries(admin.jar).map(x => x.join('=')).join('; ') } }); assert.equal(raw.headers.get('content-type'), 'image/jpeg'); assert.equal((await raw.arrayBuffer()).byteLength, 504);
+    for (const b of [people[7].b, prof, nobody]) assert.ok([401, 403].includes((await b(at)).status)); assert.equal((await admin(`/admin/reports/${only.id}/photo/5`)).status, 404);
     // A missing table never stops the rest of the page.
     await db.q('ALTER TABLE reports RENAME TO x'); assert.equal((await ok(admin('/admin/overview'))).reports, 0); await db.q('ALTER TABLE x RENAME TO reports');
   });

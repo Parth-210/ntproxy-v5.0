@@ -194,3 +194,10 @@ CREATE TABLE reports (
   details JSONB NOT NULL,
   done_at TIMESTAMPTZ
 );
+-- Photos sent with a report, made small by the browser first.
+CREATE TABLE report_images (
+  report_id BIGINT NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+  n INT NOT NULL,
+  data BYTEA NOT NULL,
+  PRIMARY KEY (report_id, n)
+);
