@@ -201,7 +201,7 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
   await t.test('a lecture marked on paper is saved under its own day', async () => {
     const four = [70, 71, 72, 73].map(i => rolls[i]), c = await ok(prof('/classrooms', { name: 'Paper', students: four.map(roll => ({ roll })) })), url = `/classrooms/${c.id}/past`;
     const day = n => new Date(Date.now() + 5.5 * 36e5 - n * 864e5).toISOString().slice(0, 10), good = { id: randomUUID(), date: day(3), time: '09:30', present: [four[0], four[1].toLowerCase(), four[0]], reason: 'From the paper sheet' };
-    for (const b of [prof, other, people[70].b]) assert.equal((await b(url, good)).status, 403);
+    assert.equal((await other(url, good)).status, 404); assert.equal((await people[70].b(url, good)).status, 403); assert.equal((await browser('Windows NT')(url, good)).status, 401);
     for (const [bad, say] of [[{ reason: '' }, /reason/], [{ date: day(-1) }, /not come/], [{ date: day(400) }, /year/], [{ date: '2026-02-31' }, /date/], [{ date: '' }, /date/], [{ time: '25:00' }, /date/], [{ time: null }, /date/], [{ present: [] }, /present/], [{ present: null }, /./], [{ present: [four[0], rolls[90]] }, new RegExp(rolls[90])]]) { const r = await admin(url, { ...good, ...bad }); assert.equal(r.status, 400, JSON.stringify(bad)); assert.match(r.data.error, say); }
     assert.equal((await ok(prof('/classrooms/' + c.id))).sessions.length, 0, 'a refused one leaves nothing behind');
     // Sent many times at once, as on a bad connection, it is still one session.
@@ -216,6 +216,8 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     // It is an ordinary session: the professor can correct it, and can still start a new one.
     await ok(prof(`/sessions/${good.id}/marks`, { marks: [{ id: randomUUID(), roll: four[2], present: true }] })); assert.equal((await ok(prof('/classrooms/' + c.id))).sessions.find(x => x.id === good.id).present, 3);
     const { session } = await ok(prof(`/classrooms/${c.id}/start`, {})); assert.notEqual(session, good.id); await ok(prof(`/sessions/${session}/end`, {}));
+    // The professor adds one without a reason, and it is theirs.
+    const own = { id: randomUUID(), date: day(1), time: '11:15', present: [four[3]] }; assert.equal((await ok(prof(url, own))).session, own.id); const [mark] = await ok(prof(`/sessions/${own.id}/history`)); assert.deepEqual([mark.source, mark.by, mark.roll, mark.reason], ['professor', 'Prof One', four[3], null]);
     const room2 = await ok(prof('/classrooms', { name: 'Paper 2', students: four.map(roll => ({ roll })) })); assert.equal((await admin(`/classrooms/${room2.id}/past`, good)).status, 404);
   });
   await t.test('the scanner hears only about its own running classes', async () => {

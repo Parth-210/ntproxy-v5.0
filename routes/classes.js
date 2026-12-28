@@ -174,7 +174,7 @@ r.post('/classrooms/:id/start', need('professor', 'projector'), h(async req => {
 }));
 // A lecture that was marked on paper, saved under the day and time it was held (India time). It comes in already ended, and
 // everyone not named is absent. The page chooses the id, so sending it twice still saves it once.
-r.post('/classrooms/:id/past', need('admin'), h(async req => {
+r.post('/classrooms/:id/past', prof, h(async req => {
   const c = await S.classroom(req.user, id(req.params.id)), session = uuid(req.body.id), reason = because(req), here = rolls(req.body.present).map(s => s.roll);
   const day = String(req.body.date || ''), time = String(req.body.time || ''), at = new Date(`${day}T${time}:00+05:30`);
   if (c.archived_at) fail(409, 'Restore this classroom first.');
@@ -182,7 +182,7 @@ r.post('/classrooms/:id/past', need('admin'), h(async req => {
   if (!/^\d{4}-\d\d-\d\d$/.test(day) || !/^\d\d:\d\d$/.test(time) || isNaN(at) || dayTime(at) !== `${day} ${time}`) fail(400, 'Choose the date and time of the lecture.');
   if (at > req.arrivedAt) fail(400, 'This time has not come yet.');
   if (at < req.arrivedAt - 366 * 864e5) fail(400, 'This is more than a year ago. Check the date.');
-  if (!here.length) fail(400, 'Add the roll numbers of everyone who was present.');
+  if (!here.length) fail(400, 'Mark at least one student present.');
   return tx(async run => {
     await run('SELECT 1 FROM classrooms WHERE id = $1 FOR UPDATE', [c.id]); // one at a time for this class
     const list = await run('SELECT roll FROM roster WHERE classroom_id = $1', [c.id]), known = new Set(list.map(s => s.roll)), strange = here.filter(x => !known.has(x));
@@ -192,7 +192,7 @@ r.post('/classrooms/:id/past', need('admin'), h(async req => {
     if (twin) fail(409, 'This class already has a session at this date and time.');
     await run('INSERT INTO sessions (id, classroom_id, started_at, qr_closes_at, ended_at) VALUES ($1, $2, $3, $3, $3)', [session, c.id, at]);
     await run('INSERT INTO attendance (session_id, roll, name) SELECT $1, roll, name FROM roster WHERE classroom_id = $2', [session, c.id]);
-    await S.saveMarks(session, here.map(roll => ({ id: randomUUID(), roll, present: true })), { source: 'admin', id: req.user.id, reason }, run);
+    await S.saveMarks(session, here.map(roll => ({ id: randomUUID(), roll, present: true })), { source: req.user.role, id: req.user.id, reason }, run);
     return { session };
   });
 }));

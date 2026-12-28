@@ -127,7 +127,7 @@
     const tabs = () => group('Show', [['sessions', `Sessions ${c.sessions.length}`], ['students', `Students ${c.students.length}`]], view, v => { view = v; show = 'all'; paint(); });
     function paint() {
       table = null; bar.hidden = !c.sessions.length && !c.students.length; bar.replaceChildren(tabs());
-      foot.replaceChildren(...[view === 'students' && c.students.length > 0 && el('button', { onclick: () => removeMany(c) }, { svg: 'minus' }, 'Remove students'), el('button', { onclick: () => putAway(c) }, { svg: c.sessions.length ? 'box' : 'x' }, c.sessions.length ? 'Archive this class' : 'Delete this class')].filter(Boolean));
+      foot.replaceChildren(...[view === 'students' && c.students.length > 0 && el('button', { onclick: () => removeMany(c) }, { svg: 'minus' }, 'Remove students'), view === 'sessions' && c.students.length > 0 && !c.archived && el('button', { onclick: () => past(c) }, { svg: 'plus' }, 'Add past session'), el('button', { onclick: () => putAway(c) }, { svg: c.sessions.length ? 'box' : 'x' }, c.sessions.length ? 'Archive this class' : 'Delete this class')].filter(Boolean));
       if (view === 'students') return students();
       if (!c.sessions.length) return body.replaceChildren(howTo(c));
       table = NT.table({ memo: memo.sessions, rows: c.sessions, find: s => nameOf(s), open: s => go('lecture=' + s.id), cols: small ? [{ h: 'Session', v: s => two(s.ended_at ? [nameOf(s), tag(s)] : [dot(), ' ' + (s.name || 'Running now')], `${day(s.started_at)}, ${time(s.started_at)}`) }, { h: '', v: s => two(s.counted || !s.ended_at ? share(s.present, s.total) : '–', `${s.present} of ${s.total}`, '.r' + (s.counted && below(s.present, s.total) ? '.low' : '')) }, { h: '', v: () => el('i.chev', { svg: 'left' }) }] : [
@@ -202,7 +202,7 @@
     const turn = async (on, b) => { const free = b ? spin(b) : () => {}; try { await api(`/sessions/${id}/counts`, { body: { counts: on } }); toast(on ? 'This session counts for everyone' : 'Session archived', on ? null : { text: 'Undo', run: () => turn(true) }); await route(); } catch (x) { toast(x.message); free(); } };
     const away = el('button', { onclick: async () => { if (await ask('Archive this session?', 'It stops counting for every student. Nothing is deleted, and you can restore it here at any time.', [{ text: 'Cancel', kind: 'soft' }, { text: 'Archive', value: true }])) turn(false); } }, { svg: 'box' }, 'Archive this session');
     bar.append(slot, t.search);
-    main.replaceChildren(phone.matches ? navbar('#class=' + s.classroom, s.class, title, !live && el('a.pillbtn', { href: `/api/sessions/${id}/csv`, download: true, 'aria-label': 'Download this session' }, { svg: 'down' }, 'Download')) : el('a.link.back', { href: '#class=' + s.classroom }, { svg: 'left' }, s.class), el('div.title', el('div', el('h1', live ? title : nameSession(s, el('span', title), route)), el('p.mut', live ? [dot(), ` Started ${time(s.started_at)}`] : phone.matches ? `${day(s.started_at)}, ${time(s.started_at)} to ${time(s.ended_at)}` : `${day(s.started_at)}, started ${time(s.started_at)}, ended ${time(s.ended_at)}`)),
+    main.replaceChildren(phone.matches ? navbar('#class=' + s.classroom, s.class, title, !live && el('a.pillbtn', { href: `/api/sessions/${id}/csv`, download: true, 'aria-label': 'Download this session' }, { svg: 'down' }, 'Download')) : el('a.link.back', { href: '#class=' + s.classroom }, { svg: 'left' }, s.class), el('div.title', el('div', el('h1', live ? title : nameSession(s, el('span', title), route)), el('p.mut', live ? [dot(), ` Started ${time(s.started_at)}`] : s.started_at === s.ended_at ? `${day(s.started_at)}, ${time(s.started_at)}` : phone.matches ? `${day(s.started_at)}, ${time(s.started_at)} to ${time(s.ended_at)}` : `${day(s.started_at)}, started ${time(s.started_at)}, ended ${time(s.ended_at)}`)),
       el('div.tools', live ? [el('button.btn.warn', { onclick: () => end(s) }, 'End session'), el('button.btn', { onclick: async () => { if (phone.matches || await askScreen('Show QR here', () => true)) toScreen(id); } }, { svg: 'screen' }, 'Show QR here')] : !phone.matches && download(`/api/sessions/${id}/csv`, 'Download this session', 'Opens in Excel'))), note, bar, ...t.body,
     el('div.under', el('button', { onclick: () => history(id) }, { svg: 'clock' }, 'See every change'), away));
     fill();
@@ -230,6 +230,26 @@
     if (c) { go('class=' + c.id); add({ ...c, students: [] }); }
   }
   const add = async c => { if (await Enroll.open(c)) { want = { view: 'students' }; if (location.hash !== '#class=' + c.id) return go('class=' + c.id); at = null; route(); } };
+  // A lecture marked on paper: its day and time, and who was there. Closing it by accident loses nothing until the page is left.
+  const drafts = new Map();
+  async function past(c) {
+    if (!drafts.has(c.id)) drafts.set(c.id, { id: crypto.randomUUID(), day: '', time: '', in: new Set() }); const d = drafts.get(c.id), india = x => new Date(+new Date(x) + 5.5 * 36e5).toISOString().slice(0, 10);
+    const date = el('input.field', { type: 'date', max: india(Date.now()), value: d.day }), at = el('input.field', { type: 'time', value: d.time }), said = el('p.mut.said', { 'aria-live': 'polite' }), bad = err(), all = el('button.btn.soft', { type: 'button', onclick: () => { const on = d.in.size < c.students.length; d.in = new Set(on ? c.students.map(s => s.roll) : []); draw(); } });
+    const pa = (s, on) => el('button' + (on ? '.p' : '.a'), { type: 'button', 'data-k': s.roll + on, 'aria-label': `${s.name}: ${on ? 'present' : 'absent'}`, 'aria-pressed': String(d.in.has(s.roll) === on), onclick: () => { d.in[on ? 'add' : 'delete'](s.roll); draw(); } }, on ? 'P' : 'A'), both = s => el('span.pa', { role: 'group' }, pa(s, true), pa(s, false));
+    const t = NT.table({ rows: c.students, place: phone.matches ? 'Search' : 'Name or roll number', none: 'No students here.', find: s => s.roll + ' ' + s.name, cols: phone.matches ? [{ h: 'Name', v: s => two(s.name, s.roll) }, { h: '', r: 1, v: both }] : [{ h: 'Roll number', v: s => s.roll, s: s => s.roll }, { h: 'Name', v: s => s.name, s: s => s.name }, { h: 'Present or absent', r: 1, v: both }] }), q = t.search.querySelector('input');
+    const also = () => { const n = d.day ? c.sessions.filter(s => india(s.started_at) === d.day).length : 0; return n ? `This class already has ${n === 1 ? 'a session' : n + ' sessions'} on that day.` : ''; };
+    const draw = () => {
+      const k = document.activeElement?.dataset?.k; t.redraw(); if (k) box.querySelector(`[data-k="${CSS.escape(k)}"]`)?.focus();
+      bad.textContent = ''; said.textContent = also(); all.textContent = d.in.size < c.students.length ? 'Mark all present' : 'Mark all absent'; const b = box.closest('dialog')?.querySelector('[type=submit]'); if (b) b.textContent = d.in.size ? `Save, ${d.in.size} of ${c.students.length} present` : 'Save';
+    };
+    date.oninput = at.oninput = () => { d.day = date.value; d.time = at.value; bad.textContent = ''; said.textContent = also(); };
+    // The end of a roll number and Enter marks that student present, as on the classroom computer.
+    q.addEventListener('input', () => { said.textContent = also(); });
+    q.onkeydown = e => { if (e.key !== 'Enter') return; e.preventDefault(); const v = q.value.trim(); if (!v) return; const ends = /^\d+$/.test(v) ? c.students.filter(s => +/(\d*)$/.exec(s.roll)[1] === +v) : [], hit = ends.length ? ends : t.shown(); if (hit.length !== 1) { said.textContent = hit.length ? 'More than one student matches. Choose from the list.' : 'Nobody matches.'; return; } d.in.add(hit[0].roll); q.value = ''; draw(); said.textContent = `${hit[0].name}: Present`; };
+    const lab = (x, i) => el('label.lab', x, i), box = el('div.enroll.past', el('p.mut', { style: 'margin-top:.4rem' }, 'For a lecture you marked on paper. Everyone starts as absent.'), el('div.pair', lab('Date', date), lab('Time', at)), el('div.pickbar', t.search, all), said, ...t.body, bad);
+    const asking = ask('Add past session', box, [{ text: 'Cancel', kind: 'soft' }, { text: 'Save', run: () => api(`/classrooms/${c.id}/past`, { body: { id: d.id, date: d.day, time: d.time, present: [...d.in] } }) }], 'tall'); draw();
+    const r = await asking; if (r) { drafts.delete(c.id); toast('Session saved'); go('lecture=' + r.session); }
+  }
   async function removeMany(c) {
     const set = new Set(), t = NT.table({ rows: c.students, place: 'Search name or roll number', find: s => s.roll + ' ' + s.name, cols: [{ h: 'Roll number', v: s => s.roll, s: s => s.roll }, { h: 'Name', v: s => s.name, s: s => s.name }], pick: { set, key: s => s.roll, change: () => paint() } });
     const paint = () => { const b = box.closest('dialog').querySelector('[type=submit]'); b.textContent = set.size ? `Remove ${many(set.size, 'student')}` : 'Remove'; b.disabled = !set.size; };
