@@ -211,7 +211,7 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     for (const b of [student, prof, nobody]) { assert.ok([401, 403].includes((await b('/admin/reports')).status)); assert.ok([401, 403].includes((await b('/admin/reports', { ids: [typed[0].id], done: true })).status)); }
     await ok(admin('/admin/reports', { ids: [typed[0].id, noted[0].id], done: true })); assert.equal((await list()).typed.length, 2); assert.equal((await list(true)).typed[0].id, typed[0].id); assert.equal((await list(true)).noted.length, 1);
     await ok(admin('/admin/reports', { ids: [typed[0].id], done: false })); assert.equal((await list()).typed.length, 3);
-    const flood = await Promise.all(Array.from({ length: 25 }, () => people[6].b('/report', { typed: true, text: 'again', page: '/' }))); assert.equal(flood.filter(r => r.status === 200).length, 20); assert.equal(flood.filter(r => r.status === 429).length, 5);
+    const flood = await Promise.all(Array.from({ length: 25 }, () => people[6].b('/report', { typed: true, text: 'again', page: '/' }))); assert.equal(flood.filter(r => r.status === 200).length, 5); assert.equal(flood.filter(r => r.status === 429).length, 20);
     // Photos: only real JPEGs, at most three, and only an admin can open them.
     const pic = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(500, 7)]).toString('base64'), svg = Buffer.from('<svg onload=alert(1)>'.padEnd(300)).toString('base64');
     await ok(people[7].b('/report', { typed: true, text: '', page: '/', photos: [svg, pic, 7] })); await ok(nobody('/report', { typed: true, text: 'four', page: '/', photos: [pic, pic, pic, pic] })); assert.equal((await nobody('/report', { typed: true, text: '', page: '/', photos: [svg] })).status, 400);

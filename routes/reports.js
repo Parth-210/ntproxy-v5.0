@@ -2,7 +2,7 @@
 const { tx } = require('../lib/db'), { h, fail, limiter } = require('../lib/http'), { load } = require('../lib/auth');
 const r = require('express').Router();
 // Many students share one address, so only a flood is stopped. A note that does not fit is dropped without a word.
-const written = limiter(20, 60 * 60e3), here = limiter(150, 60 * 60e3), noted = limiter(300, 60 * 60e3), all = limiter(4000, 24 * 60 * 60e3);
+const written = limiter(5, 60 * 60e3), here = limiter(150, 60 * 60e3), noted = limiter(300, 60 * 60e3), all = limiter(4000, 24 * 60 * 60e3);
 // Photos take room, so there is a limit for a day. Past it the words are still kept. Anyone can write from the login page, so there it is lower.
 const photos = limiter(1000, 24 * 60 * 60e3), strange = limiter(100, 24 * 60 * 60e3);
 const jpeg = v => { if (typeof v !== 'string' || v.length > 400e3) return null; const b = Buffer.from(v, 'base64'); return b.length > 100 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff ? b : null; };
