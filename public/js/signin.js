@@ -19,10 +19,10 @@
     const e = err(note), input = el('input', { type: 'email', autocomplete: 'email', autocapitalize: 'off', spellcheck: 'false', placeholder: phone ? 'yourroll@iiitsurat.ac.in' : 'name@iiitsurat.ac.in', 'aria-label': 'College email', required: true }), go = el('button.go', { 'aria-label': 'Continue', svg: 'right' });
     input.value = value;
     put(logo(96), el('h1', 'NTProxy'), trust(), el('form', { novalidate: true, onsubmit: ev => { ev.preventDefault(); run(go, e, async () => {
-      let v = input.value.trim().toLowerCase(); if (EXAMPLES.hasOwnProperty(v)) { try { sessionStorage.removeItem('nt-demo'); } catch {} return location.assign('/demo/' + EXAMPLES[v]); }
+      let v = input.value.replace(/\s/g, '').toLowerCase(); if (EXAMPLES.hasOwnProperty(v)) { try { sessionStorage.removeItem('nt-demo'); } catch {} return location.assign('/demo/' + EXAMPLES[v]); }
       if (v && !v.includes('@')) v += '@iiitsurat.ac.in';
       const c = sent(); if (c?.email === v && Date.now() - c.at < CodeStep.WAIT) return code(c); // came back within the wait: that code still works
-      try { const r = await send(v); r.next === 'passkey' ? returning(v) : code(r); } catch (x) { if (x.code === 'phone') return location.assign('/student'); if (x.code === 'browser') return put(Help.browser()); throw x; }
+      try { const r = await send(v); r.next === 'passkey' ? returning(v, r.asked) : code(r); } catch (x) { if (x.code === 'phone') return location.assign('/student'); if (x.code === 'browser') return put(Help.browser()); if (x.code === 'unknown' && phone) x.message = "This email isn't on the college list. Use your roll number, like ui24cs01@iiitsurat.ac.in. Still stuck? Tap Report a problem below."; throw x; }
     }); } }, el('div.pill.panel', input, go)), !phone && el('p', { style: 'margin-top:1.1rem;font-weight:500' }, 'For professors'), e, !phone && el('a.btn.soft', { href: '/projector', style: 'margin-top:2.5rem' }, 'Projector login'));
   }
   function code(c) {
@@ -35,12 +35,14 @@
   /* Passkeys */
   const home = () => location.replace('/student');
   const mine = () => saved('nt-pk', '1'); // this phone has a passkey, so next time no email is asked for
-  async function usePasskey() {
-    try { await Passkey.use(); } catch (x) { Passkey.prepareUse(); if (x.code !== 'no-passkey') throw x; saved('nt-pk', null); return email('', x.message); }
+  async function usePasskey(to) {
+    try { await Passkey.use(); } catch (x) {
+      Passkey.prepareUse(); if (x.cancelled) x.message = to ? 'No passkey found on this phone? Use the phone you set up, or tap Lost or changed phone.' : "That didn't finish. Try again, or tap Use email instead.";
+      if (x.code !== 'no-passkey') throw x; saved('nt-pk', null); return email('', x.message); }
     mine(); home();
   }
-  // After a second failure the usual causes are listed, not only the error.
-  const helped = (e, more) => { let n = 0; const box = el('div', { hidden: true }, more()); e.after(box); return x => { if (x && !x.offline && ++n > 1) { box.hidden = false; NT.note('Passkey failed twice: ' + x.message); } }; };
+  // With the first failure the usual causes are listed too, and a second one is noted.
+  const helped = (e, more) => { let n = 0; const box = more && el('div', { hidden: true }, more()); if (box) e.after(box); return x => { if (!x || x.offline || x.quick) return; if (box) box.hidden = false; if (++n > 1) NT.note('Passkey failed twice: ' + x.message); }; };
   function setup() {
     if (!Passkey.works()) return put(Help.browser());
     const e = err(), b = el('button.btn.wide', 'Set up passkey'), lock = el('p.err', { role: 'status', hidden: true, style: 'margin-top:.9rem' }, Passkey.works() ? 'No screen lock or biometrics found. Set one up in phone settings.' : '');
@@ -56,12 +58,12 @@
     navigator.serviceWorker?.register('/sw.js').catch(() => {});
   }
   // This phone or this account already has a passkey, so there is no email step.
-  function returning(to) {
+  function returning(to, asked) {
     if (!Passkey.works()) return put(Help.browser());
-    const e = err(), b = el('button.btn.wide', { svg: 'finger' }, 'Use passkey'); b.onclick = async () => stuck(await run(b, e, usePasskey)); Passkey.prepareUse();
-    put(logo(96), el(to ? 'h1' : 'h1', to ? 'Use passkey' : 'NTProxy'), !to && trust(), el('p.sub', to ? 'This account already has a passkey.' : 'Sign in with your fingerprint, face or screen lock.'), b, e,
+    const e = err(), b = el('button.btn.wide', { svg: 'finger' }, 'Use passkey'); b.onclick = async () => stuck(await run(b, e, () => usePasskey(to))); Passkey.prepareUse();
+    put(logo(96), el(to ? 'h1' : 'h1', to ? 'Use passkey' : 'NTProxy'), !to && trust(), el('p.sub', asked ? 'Your reset request is waiting for approval. Your professor can also do it for you in class.' : to ? 'This account already has a passkey. Use the phone you set it up on.' : 'Sign in with your fingerprint, face or screen lock.'), b, e,
       to ? el('div.pair', link('Change email', () => email(to)), link('Lost or changed phone?', () => lost(to))) : link('Use email instead', () => email()));
-    const stuck = helped(e, () => el('p.sub', to ? 'Is your passkey no longer on this phone? Tap Lost or changed phone.' : 'Is your passkey no longer on this phone? Tap Use email instead.'));
+    const stuck = helped(e);
   }
   async function lost(to) {
     const c = await NT.ask('Ask for a reset?', 'We first send a code to your college email, to check that it is you. Your professor can also do it for you in class.', [{ text: 'Cancel', kind: 'soft' }, { text: 'Send code', run: () => send(to, true) }]);
@@ -81,5 +83,5 @@
 
   // A computer that has been used as a projector opens the projector login. /#login still opens this one.
   const start = () => { if (!navigator.cookieEnabled) return put(Help.cookies()); if (!phone && saved('nt-projector') && location.hash !== '#login') return location.replace('/projector'); const c = sent(); if (c) code(c); else if (phone && Passkey.works() && (saved('nt-pk') || navigator.standalone)) returning(); else email(); };
-  api('/me').then(({ user }) => { if (!user) start(); else if (user.kind === 'full') location.replace(HOME[user.role]); else user.next === 'register' ? setup() : returning(user.email); }, start);
+  api('/me').then(({ user }) => { if (!user) start(); else if (user.kind === 'full') location.replace(HOME[user.role]); else user.next === 'register' ? setup() : returning(user.email, user.asked); }, start);
 })();

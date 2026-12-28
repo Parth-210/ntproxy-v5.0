@@ -302,7 +302,7 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
   });
   await t.test('a student sees their own classes, and an approved reset removes the passkey', async () => {
     const [c] = await ok(people[0].b('/my/classes')); assert.equal(c.name, 'DSA'); assert.equal(c.held, 3); assert.equal((await ok(people[0].b('/my/classes/' + room.id))).length, 3);
-    const b = browser(); assert.equal((await signIn(b, mail(rolls[1]), true)).next, 'passkey'); await ok(b('/passkey/reset', {})); await ok(b('/passkey/reset', {}));
+    const b = browser(); assert.equal((await signIn(b, mail(rolls[1]), true)).next, 'passkey'); await ok(b('/passkey/reset', {})); await ok(b('/passkey/reset', {})); assert.equal((await ok(b('/me'))).user.asked, true); assert.equal((await ok(browser()('/code', { email: mail(rolls[1]) }))).asked, true);
     const [q] = (await ok(admin('/admin/overview'))).waiting; assert.deepEqual([q.roll, q.asked], [rolls[1], 1]); assert.equal((await prof('/admin/overview')).status, 403); await ok(admin('/admin/resets/' + q.id, { approve: true }));
     assert.equal((await ok(people[1].b('/me'))).user, null); const o = await ok(browser()('/passkey/options', {})); assert.equal((await browser()('/passkey/login', { id: o.id, response: people[1].ph.get(o.options) })).data.code, 'no-passkey');
     // The lists: whole, with what the filters need, and counted by the same rule as everywhere else.

@@ -24,7 +24,7 @@
     if (!Passkey.works()) return main.replaceChildren(...Help.browser().map(n => n), el('p.sub', 'Then scan the QR code again.'));
     const till = Date.now() + 30000, left = el('p.sub'), err = el('p.err', { role: 'alert', style: 'margin-top:.9rem' }), b = el('button.btn.wide', { svg: 'finger' }, 'Use passkey');
     const t = setInterval(tick, 500); function tick() { const s = Math.ceil((till - Date.now()) / 1000); if (s <= 0 && !b.disabled) { clearInterval(t); return show({ result: 'late' }); } left.textContent = `Your scan for ${name} was received. Confirm it's you within ${Math.max(0, s)} seconds.`; }
-    b.onclick = async () => { b.disabled = true; err.textContent = ''; try { const r = await Passkey.use(ticket); clearInterval(t); NT.saved('nt-pk', '1'); show(r.scan); } catch (x) { Passkey.prepareUse(); err.textContent = x.message; } finally { b.disabled = false; } };
+    b.onclick = async () => { b.disabled = true; err.textContent = ''; try { const r = await Passkey.use(ticket); clearInterval(t); NT.saved('nt-pk', '1'); show(r.scan); } catch (x) { Passkey.prepareUse(); err.textContent = x.cancelled ? "That didn't finish. Try again. No passkey on this phone? Tap the link below." : x.message; } finally { b.disabled = false; } };
     Passkey.prepareUse();
     main.replaceChildren(el('span.badge', { svg: 'finger' }), el('h1', 'One more step'), left, b, err, el('a.link', { href: '/' }, 'First time here? Set up passkey'));
     tick();

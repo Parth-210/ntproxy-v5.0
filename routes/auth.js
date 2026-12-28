@@ -15,7 +15,7 @@ const lost = 'This sign-in expired. Please try again.';
 // guesses at other emails. Each email also has its own limit below. Staff skip the student one.
 const unlisted = limiter(400, 10 * 60e3), students = limiter(3000, 10 * 60e3);
 // Each email can get 10 codes an hour from one address and 30 altogether, so someone else asking can't easily use them up.
-const mine = limiter(10, 60 * 60e3), theirs = limiter(30, 60 * 60e3), goneSoon = limiter(60, 60 * 60e3);
+const mine = limiter(10, 60 * 60e3), theirs = limiter(30, 60 * 60e3), goneSoon = limiter(600, 60 * 60e3);
 // Someone guessing 4-digit codes gets longer ones to guess, and nobody is ever locked out: after many wrong tries in a week the
 // emailed code has 8 digits. Everyone's tries count together, because someone guessing would go through the whole list.
 const digitsFor = async (email, role) => {
@@ -35,9 +35,9 @@ r.post('/code', h(async (req, res) => {
   if (who.role === 'student') {
     phoneOnly(req);
     if (req.body.passkey === false) fail(400, "This browser can't keep a passkey.", 'browser'); // before a code is spent on it
-    // With a passkey there is no email step, unless they say that phone is gone. That is rare, so it has its own small limit:
+    // With a passkey there is no email step, unless they say that phone is gone. That is rare, so it has its own limit:
     // one script asking for all students must not use up the day's emails.
-    if (await hasPasskey(who.id)) { if (req.body.lost !== true) return { next: 'passkey', email }; if (goneSoon.blocked('all')) fail(429, busy); goneSoon.hit('all'); }
+    if (await hasPasskey(who.id)) { if (req.body.lost !== true) return { next: 'passkey', email, asked: await asked(who.id) }; if (goneSoon.blocked('all')) fail(429, busy); goneSoon.hit('all'); }
   }
   const here = req.ip + ' ' + email; if (mine.blocked(here) || theirs.blocked(email)) fail(429, 'Too many codes for this email. Try again in an hour.');
   if (who.role === 'student') { if (students.blocked(req.ip)) fail(429, busy); students.hit(req.ip); }
@@ -55,6 +55,8 @@ r.post('/code', h(async (req, res) => {
   return { request: id, email, digits };
 }));
 const hasPasskey = async student => !!await one('SELECT id FROM passkeys WHERE student_id = $1', [student]);
+// Their request for a reset is still waiting, so the page can say so. Left out of the answer when there is none.
+const asked = async student => !!await one(`SELECT 1 FROM reset_requests WHERE student_id = $1 AND status = 'pending'`, [student]) || undefined;
 const find = async email => {
   const w = await one(`SELECT 'admin' AS role, id FROM admins WHERE email = $1 AND active UNION ALL SELECT 'professor', id FROM professors WHERE email = $1 AND active UNION ALL SELECT 'student', id FROM students WHERE email = $1 AND active LIMIT 1`, [email]);
   return w;
@@ -85,7 +87,7 @@ r.get('/me', h(async (req, res) => {
   const u = await load(req, res);
   return { user: u && { role: u.role, name: u.name, email: u.email, roll: u.roll || undefined, kind: u.kind, session: u.session_id || undefined,
     // Where a student who confirmed their code stopped, and how long a classroom PC stays signed in.
-    next: u.kind === 'setup' ? (await hasPasskey(u.id) ? 'passkey' : 'register') : undefined, left: u.kind === 'projector' ? u.expires_at - Date.now() : undefined } };
+    next: u.kind === 'setup' ? (await hasPasskey(u.id) ? 'passkey' : 'register') : undefined, asked: u.kind === 'setup' ? await asked(u.id) : undefined, left: u.kind === 'projector' ? u.expires_at - Date.now() : undefined } };
 }));
 r.post('/stay', need('projector'), h(async req => { await stay(req.user); return { ok: true }; }));
 r.post('/logout', h(async (req, res) => { await signOut(req, res); return { ok: true }; }));
@@ -128,7 +130,7 @@ r.post('/passkey/options', h(async req => {
 r.post('/passkey/login', h(async (req, res) => {
   phoneOnly(req);
   const a = req.body.response || {};
-  if (a.authenticatorAttachment && a.authenticatorAttachment !== 'platform') fail(400, 'Use the passkey saved on this phone.');
+  if (a.authenticatorAttachment && a.authenticatorAttachment !== 'platform') fail(400, 'That passkey is on another phone. Open NTProxy there instead.');
   const c = await one(`DELETE FROM challenges WHERE id = $1 AND purpose = 'login' AND expires_at > now() RETURNING challenge`, [String(req.body.id)]) || fail(400, lost, 'expired');
   const k = await one(`SELECT k.*, s.roll FROM passkeys k JOIN students s ON s.id = k.student_id AND s.active WHERE k.id = $1`, [String(a.id)])
     || fail(403, "This passkey isn't registered any more. Sign in with your email to set up a new one.", 'no-passkey');

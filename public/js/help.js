@@ -13,7 +13,7 @@ const Help = (() => {
     : inside ? ['Open *Chrome* and tap the *three dots* at the top.', 'Tap *Settings*, *Site settings*, then *Camera*.', `Under Blocked, tap *${site}* and choose *Allow*.`]
     : chrome ? ['Tap the icon just left of the *web address* at the top.', 'Tap *Permissions*, then *Camera*.', 'Turn it *on* and come back here.']
     : ["Open your browser's *Settings*.", 'Find *Site settings* or *Permissions*, then *Camera*.', `Allow it for *${site}* and come back here.`]);
-  const passkey = () => steps(ios ? ['Check that a *passcode* and Face ID or Touch ID are on.', 'Open *Settings*, tap your name, then *iCloud*, and turn on *Passwords*.', 'Come back and try again.'] : ['Check that your phone has a *screen lock*.', 'Update *Chrome* and *Google Play services* in the Play Store.', 'In phone Settings, search for *passkeys* and turn on *Google Password Manager*.']);
+  const passkey = () => steps(ios ? ['Check that a *passcode* and Face ID or Touch ID are on.', 'Open *Settings*, tap your name, then *iCloud*, and turn on *Passwords*.', 'Come back and try again.'] : [!chrome && 'Open NTProxy in *Chrome*.', 'Check that your phone has a *screen lock* and is signed in to *Google*.', 'Update *Chrome* and *Google Play services* in the Play Store.', 'In phone Settings, search for *passkeys* and turn on *Google Password Manager*.'].filter(Boolean));
   // This browser can't keep a passkey, so the way on is a different one.
   function browser() {
     NT.note("This browser can't be used"); const url = location.origin + '/', copy = el('button.btn.soft.wide', { type: 'button', onclick: () => navigator.clipboard.writeText(url).then(() => { copy.textContent = 'Copied'; }, () => { copy.textContent = url; }) }, 'Copy link');
