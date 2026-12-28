@@ -1,8 +1,8 @@
 (() => {
   const { api, el, icon, $, ask, toast, when, menu, nothing } = NT, main = $('#main');
   const err = () => el('p.err', { role: 'alert', style: 'margin-top:.9rem' }), chip = (t, k) => el('span.chip' + (k ? '.' + k : ''), t), BY = { s: 'Scan', p: 'Professor', a: 'Admin' };
-  const PAGES = { overview: 'Overview', students: 'Students', professors: 'Professors', classrooms: 'Classrooms', lectures: 'Sessions', history: 'History', reports: 'Problems', admins: 'Admins' };
-  const ICON = { overview: 'home', classrooms: 'people', lectures: 'clock', students: 'cap', professors: 'me', admins: 'shield', history: 'edit', reports: 'flag' }, OLD = { resets: 'overview', changes: 'history' };
+  const PAGES = { overview: 'Overview', students: 'Students', professors: 'Professors', classrooms: 'Classrooms', lectures: 'Sessions', stats: 'Stats', history: 'History', reports: 'Problems', admins: 'Admins' };
+  const ICON = { overview: 'home', classrooms: 'people', lectures: 'clock', students: 'cap', professors: 'me', admins: 'shield', stats: 'chart', history: 'edit', reports: 'flag' }, OLD = { resets: 'overview', changes: 'history' };
   // cols: [heading, row => cell, right-aligned?, row => sort value]
   const table = (rows, cols, find, open, empty, place) => { const t = NT.table({ rows, cols: cols.map(([h, v, r, s]) => ({ h, v, r, s })), find, open, empty, place }); return { q: rows.length ? t.search : '', body: t.body }; };
   const { pct } = NT;
@@ -53,6 +53,11 @@
       page('Sessions', t.count, [t.save], ...t.body);
     },
     students: id => (id ? student(id) : people('students')), professors: id => (id ? professor(id) : people('professors')), admins: () => people('admins'),
+    async stats() {
+      const d = await api('/admin/stats'); if (!d.sessions.length) return page('Stats', '', null, nothing('chart', 'No stats yet', 'They appear here after the first sessions: attendance by week, day and time, who is falling behind, and more.'));
+      const box = el('div'), draw = () => { const { ask } = List.at(); box.replaceChildren(...Stats.draw(d, { ask, table, meter, put: (k, v) => { v ? ask.set(k, v) : ask.delete(k); const h = '#stats' + ([...ask].length ? '?' + ask : ''); List.last.stats = h; history.replaceState(history.state, '', h); draw(); box.querySelector(`[aria-label="${{ period: 'Period', batch: 'All batches', branch: 'All branches' }[k]}"]`).focus(); } })); }; draw();
+      page('Stats', `Every session that counts, as of ${when(d.at, { hour: 'numeric', minute: '2-digit' })}`, null, box);
+    },
     async history() {
       const l = await api('/admin/history'), TYPE = [['attendance', 'Attendance'], ['sessions', 'Sessions'], ['passkeys', 'Passkey resets'], ['classes', 'Classes'], ['people', 'People']];
       const t = List.make({ page: 'history', one: 'change', rows: l, find: c => `${c.by} ${c.what} ${c.about} ${c.detail || ''}`, place: 'Search name, roll number or class', open: c => { if (c.link) location.hash = c.link; },

@@ -3,7 +3,7 @@ const { h, fail, text, id } = require('../lib/http');
 const { need } = require('../lib/auth');
 const { ROLL, clean, readClassList } = require('../lib/csv');
 const { counted, state, classesOf } = require('../lib/sessions'), { dayTime } = require('../lib/time');
-const { clear, reset } = require('../lib/passkeys'), note = require('../lib/note');
+const { clear, reset } = require('../lib/passkeys'), note = require('../lib/note'), stats = require('../lib/stats');
 const r = require('express').Router();
 r.use(need('admin'));
 
@@ -41,6 +41,7 @@ const rooms = (where = 'true', v) => q(`WITH ${OK}, t AS (SELECT ok.classroom_id
     (SELECT count(*)::int FROM ok WHERE classroom_id = c.id) AS lectures, (SELECT max(started_at) FROM sessions WHERE classroom_id = c.id) AS last, round(100.0 * t.present / NULLIF(t.held, 0), 1)::float AS percent
   FROM classrooms c JOIN professors p ON p.id = c.professor_id LEFT JOIN t ON t.classroom_id = c.id WHERE ${where} ORDER BY p.name, c.name`, v);
 r.get('/classrooms', h(() => rooms()));
+r.get('/stats', h(() => stats()));
 r.get('/lectures', h(() => q(`WITH t AS (SELECT session_id, count(*)::int AS total, count(*) FILTER (WHERE present)::int AS present, count(*) FILTER (WHERE present AND source <> 'scan')::int AS by_hand FROM attendance GROUP BY 1)
   SELECT s.id, s.name, s.started_at, s.ended_at, ${state}, c.id AS classroom, c.name AS class, p.id AS professor_id, p.name AS professor, coalesce(t.total, 0) AS total, coalesce(t.present, 0) AS present, coalesce(t.by_hand, 0) AS by_hand
   FROM sessions s JOIN classrooms c ON c.id = s.classroom_id JOIN professors p ON p.id = c.professor_id LEFT JOIN t ON t.session_id = s.id ORDER BY s.started_at DESC`)));
