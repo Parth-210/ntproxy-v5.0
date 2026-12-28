@@ -4,6 +4,8 @@ const List = (() => {
   const { el, toast } = NT, last = {}; let now = null;
   const at = () => { const [, page = '', id = '', ask = ''] = /^#?([^=?]*)(?:=([^?]*))?(?:\?(.*))?$/.exec(location.hash) || []; return { page, id, ask: new URLSearchParams(ask) }; };
   const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''), ROLLS = /[A-Z]{1,6}\d{2}[A-Z]{1,6}\d{1,4}/g;
+  // Every cell says which column it is in, because a phone lays them out differently.
+  const kind = (h, c) => [c, 'c-' + (slug(h) || 'do')].filter(Boolean).join('.');
   // Spreadsheets run cells that start with these characters as formulas.
   const cell = v => { let s = v == null ? '' : String(v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   function download(name, table) {
@@ -45,11 +47,11 @@ const List = (() => {
       count.textContent = l.length === rows.length ? many(rows.length, one) : `${l.length} of ${many(rows.length, one)}`; clear.forEach(b => { b.hidden = !memo.q?.trim() && !filters.some(f => chosen[f.key]); }); picks.forEach(draw);
       const none = want && want.filter(x => !rows.some(r => r.roll === x)); odd.textContent = none?.length ? `Not on the list: ${none.slice(0, 20).join(', ')}${none.length > 20 ? ` and ${none.length - 20} more` : ''}` : ''; changed?.(l, want); clearTimeout(wait); wait = setTimeout(put, 200);
     };
-    t = NT.table({ rows, cols: cols.map(([h, v, r, s, c]) => ({ h, v, r, s, c })), find, match, memo, seen, sort, keep: r => inside(r), place, empty, open: open && (r => { put(); open(r); }), none: 'Nothing matches. Clear the filters to see everything.' }); now = t;
+    t = NT.table({ rows, cols: cols.map(([h, v, r, s, c]) => ({ h, v, r, s, c: kind(h, c) })), find, match, memo, seen, sort, keep: r => inside(r), place, empty, open: open && (r => { put(); open(r); }), none: 'Nothing matches. Clear the filters to see everything.' }); now = t;
     const name = () => [page, ...picks.filter(({ f }) => chosen[f.key]).map(({ f, s }) => slug(/^\d{4}-/.test(chosen[f.key]) ? chosen[f.key] : s.selectedOptions[0].textContent.replace(/ \(\d+\)$/, '')))].join('-');
     return { count, shown: t.shown, save: sheet && el('button.btn.soft', { onclick: () => { const l = t.shown(); if (!l.length) return toast('There is nothing to download.'); download(name(), [sheet.map(c => c[0]), ...l.map(r => sheet.map(c => c[1](r)))]); } }, 'Download'), body: rows.length ? [el('div.filters', t.search, clear[0]), el('div.sifts', picks.flatMap(({ s, d }) => [s, d]), clear[1]), odd, bar || '', ...t.body] : t.body };
   }
   // Draws enough of a long list to scroll back to where someone was.
   const upTo = y => { while (now?.more && document.documentElement.scrollHeight < y + innerHeight && now.more()); };
-  return { at, last, make, copy, many, upTo, download, reset: () => { now = null; } };
+  return { at, last, make, kind, copy, many, upTo, download, reset: () => { now = null; } };
 })();

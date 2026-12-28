@@ -1,0 +1,35 @@
+/* The admin pages on a phone. A wide screen uses nothing from here but the two rules below. */
+.sm,#bar{display:none}
+@media (max-width:860px){
+/* The page fills the screen, with the places visited most in a bar at the bottom */
+.shell{padding:0;gap:0}#main{border-radius:0;box-shadow:none;padding:1.1rem 1.1rem calc(6rem + env(safe-area-inset-bottom))}body{background:var(--panel)}
+#bar{position:fixed;z-index:20;left:0;right:0;bottom:0;display:flex;flex-direction:row;gap:0;padding:.35rem .3rem calc(.35rem + env(safe-area-inset-bottom));background:var(--panel);border-top:1px solid var(--line)}
+#bar>*{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.15rem;min-height:3.1rem;padding:0;border-radius:.9rem;font-size:.75rem;font-weight:500;color:var(--mut);text-decoration:none;background:none}#bar span{flex:none;overflow:visible}#bar i{display:flex;padding:.2rem .95rem;border-radius:99rem;transition:background-color .15s}#bar svg{width:1.4rem}#bar [aria-current]{color:var(--ink);font-weight:600}#bar [aria-current] i{background:var(--sel);color:var(--selink)}#bar>:active{transform:scale(.95)}
+/* Everything else is in a sheet that More opens */
+#side{display:none;position:fixed;z-index:30;inset:0;padding:0;border-radius:0;box-shadow:none;background:rgba(0,10,16,.4)}#side.open{display:flex;justify-content:flex-end}.brandrow{display:none}
+#side.open #drawer{flex:none;max-height:85vh;padding:1rem .8rem calc(.8rem + env(safe-area-inset-bottom));border-radius:1.5rem 1.5rem 0 0;background:var(--panel)}#drawer nav a{min-height:3.25rem}#drawer nav .inbar{display:none}#drawer .foot{margin-top:.5rem;padding-top:.5rem;border-top:1px solid var(--line)}
+#toast{bottom:calc(5rem + env(safe-area-inset-bottom))}
+/* Heading: the main button first, and the rest slides */
+.back{min-height:2.25rem;margin-top:-.4rem}.title{gap:.8rem}.title h1{font-size:1.75rem}.title .tools:has(>:nth-child(2)){flex:1 0 calc(100% + 2.2rem);flex-wrap:nowrap;gap:.5rem;margin:0 -1.1rem;padding:.1rem 1.1rem;overflow-x:auto;scrollbar-width:none}.title .tools::-webkit-scrollbar{display:none}.title .tools .btn{flex:none;min-height:2.6rem;padding:0 1rem;font-size:.9375rem}.title .tools .btn:not(.soft){order:-2}.title .tools [download]{order:-1}.title .tools .late{order:1}
+.seg{display:flex}.seg button{flex:1;padding:0 .5rem}.filters{margin-top:1rem;gap:.5rem}.sifts{margin-left:-1.1rem;margin-right:-1.1rem;padding-left:1.1rem;padding-right:1.1rem}
+.stats{gap:.6rem;margin-top:1rem}.stats span{font-size:.9375rem;line-height:1.35;display:block}
+.livebar{margin-top:1rem;gap:.8rem;padding:.8rem .9rem .8rem 1rem}.livebar:has(a.btn){flex-wrap:nowrap}.livebar:has(a.btn)>div{flex:1;min-width:0}.livebar a.btn{width:auto;flex:none;min-height:2.6rem;padding:0 1.1rem;font-size:.9375rem}.livebar p{font-size:.9375rem;line-height:1.35}
+}
+@media (max-width:640px){
+.sm{display:inline-flex}.lg{display:none}
+/* A row is a name, a quiet line under it, and what matters most at the right */
+#main .cards{margin-top:.6rem;overflow:visible}#main .cards tbody tr{position:relative;gap:.1rem .8rem;padding:.8rem 0;border-radius:0;background:none;border-bottom:1px solid var(--line)}#main .cards tbody tr:last-child{border-bottom:0}#main .cards tbody tr:active{background:var(--alt)}
+#main .cards tbody th{flex:1 1 100%;font-size:1.0625rem;line-height:1.35}#main .cards tbody th button{min-height:0;line-height:1.35}#main .cards tbody td{font-size:.9375rem;color:var(--mut);line-height:1.5}#main .cards td[data-h]:before{margin-right:.3rem}#main .cards td.c-email{margin-left:0}#main .cards .c-passkey .chip{font-size:.75rem;line-height:1.3rem;min-height:0;padding:0 .5rem}
+#main .cards :is(.c-roll-number,.c-professor,.c-branch,.c-started,.c-asked,.c-about,.c-reason-or-details,.c-by,.c-when,.c-attendance,.c-passkey,.c-marked-by):before{content:none}
+#main .cards .c-name{order:-1;flex:1 1 100%;font-size:1.0625rem;font-weight:600;color:var(--ink);line-height:1.35}#main .cards tr:has(td.c-name) th{flex:none;font-size:.9375rem;line-height:1.5;color:var(--mut)}#main .cards tr:has(td.c-name) th button{font-weight:400;line-height:1.5}
+#main .cards tr:has(.c-branch) .c-classes{display:none}#main .cards :is(.c-batch,.c-projector-password,.c-marked-at,.c-times-so-far){display:none}#main .cards :is(.c-about,.c-reason-or-details){flex:1 1 100%}#main .cards .c-about{color:var(--ink)}
+/* The figure at the right, clear of the text */
+#main .cards tr:has(>.c-attendance){padding-right:4.4rem}#main .cards td.c-attendance{position:absolute;right:0;top:50%;transform:translateY(-50%);margin:0;font-size:1.0625rem;font-weight:600;color:var(--ink)}#main .cards .c-attendance .pct>span:last-child{min-width:0}#main .cards .c-attendance>.mut{font-size:.875rem;font-weight:400}
+#main .cards tr:has(>.c-present) .c-attendance{top:50%}
+/* A row with a button keeps the figure in the line */
+#main .cards tr:has(>.c-do){padding-right:3.4rem}#main .cards tr:has(>.c-do .lg-btn){padding-right:8.6rem}#main .cards td.c-do{position:absolute;right:0;top:50%;transform:translateY(-50%);margin:0}#main .cards tr:has(>.c-do) .c-attendance{position:static;transform:none;font-size:.9375rem}#main .cards .c-do .btn{min-height:2.75rem;padding:0 .95rem}#main .cards .c-do .btn:has(.sm){width:2.75rem;padding:0;justify-content:center}#main .cards .c-do .sm svg{width:1.15rem}
+#main .cards tr:has(.two){padding-right:0}#main .cards td.c-do:has(.two){position:static;transform:none;flex:1 1 100%;margin-top:.6rem}.two{display:flex;gap:.6rem}.two .btn{flex:1}
+.chart{border:0;padding:0;margin-top:1.4rem}.figs{gap:1.6rem;margin-top:1.6rem}.prob{padding:.9rem 1rem}
+}
+@media (max-width:860px) and (prefers-reduced-motion:no-preference){#side.open{animation:dim .2s ease-out}#side.open #drawer{animation:sheet .28s cubic-bezier(.2,.9,.3,1)}@keyframes dim{from{background:transparent}}@keyframes sheet{from{transform:translateY(100%)}}}
+@media (max-width:350px){#bar>*{font-size:.6875rem;letter-spacing:-.03em}}
