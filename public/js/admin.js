@@ -3,6 +3,8 @@
   const err = () => el('p.err', { role: 'alert', style: 'margin-top:.9rem' }), chip = (t, k) => el('span.chip' + (k ? '.' + k : ''), t), BY = { s: 'Scan', p: 'Professor', a: 'Admin' };
   const PAGES = { overview: 'Overview', students: 'Students', professors: 'Professors', classrooms: 'Classrooms', lectures: 'Sessions', stats: 'Stats', history: 'History', reports: 'Problems', admins: 'Admins' };
   const ICON = { overview: 'home', classrooms: 'people', lectures: 'clock', students: 'cap', professors: 'me', admins: 'shield', stats: 'chart', history: 'edit', reports: 'flag' }, OLD = { resets: 'overview', changes: 'history' };
+  // Gone once everyone has done it.
+  const share = (n, of, what, to) => n < of && el('a', { href: '#' + to }, el('b.num', pct(n, of) || '0%'), el('span.mut', `${n} of ${of} ${what}`), el('div.meter', el('i', { style: `width:${pct(n, of) || 0}` })));
   // On a phone there are no headings, so the chip says what is set up.
   const KEY = () => [el('span.lg', chip('Set up', 'ok')), el('span.sm', chip('Passkey', 'ok'))];
   // On a phone these are in the bar at the bottom, and the others behind More.
@@ -24,7 +26,7 @@
         ...o.live.map(s => el('div.livebar', el('i.dot.on'), el('div', el('b', s.class), el('p', `${s.professor}, ${s.present} of ${s.total} present`)), el('span.grow'), el('a.btn.soft', { href: '#lectures=' + s.id }, 'View'))),
         ...(o.waiting.length ? [el('h2.sec', `Waiting for a passkey reset (${o.waiting.length})`), el('p.mut', 'These students cannot sign in on a new phone until you decide.'), ...table(o.waiting, [['Student', r => r.name], ['Roll number', r => r.roll], ['Asked', r => when(r.created_at)], ['Times so far', r => r.asked, 1], ['', r => el('span.two', el('button.btn.small', { onclick: () => decide(r, true) }, 'Approve'), el('button.btn.soft.small', { onclick: () => decide(r, false) }, 'Reject')), 1]], r => r.name, r => { location.hash = 'students=' + r.student; }).body] : []),
         el('div.stats', cell(o.students, 'Students', 'students'), cell(o.professors, 'Professors', 'professors'), cell(o.classrooms, 'Classrooms', 'classrooms?status=active'), cell(o.lectures, 'Sessions', 'lectures')),
-        el('div.stats', el('a', { href: '#students?passkey=yes' }, el('b.num', pct(o.students_ready, o.students) || '0%'), el('span.mut', `${o.students_ready} of ${o.students} students have set up a passkey`), el('div.meter', el('i', { style: `width:${pct(o.students_ready, o.students) || 0}` })))),
+        ...[[share(o.students_ready, o.students, 'students have set up a passkey', 'students?passkey=yes'), share(o.professors_in, o.professors, 'professors have logged in', 'professors?login=yes')].filter(Boolean)].filter(l => l.length).map(l => el('div.stats', l)),
         el('h2.sec', 'Latest sessions'), ...table(o.latest, [['Class', s => s.class], ['Professor', s => s.professor], ['Started', s => when(s.started_at)], ['Attendance', s => meter(s.present, s.total), 1]], s => s.class, s => { location.hash = 'lectures=' + s.id; }, el('p.mut', { style: 'margin-top:.8rem' }, 'Sessions appear here once a professor takes attendance.')).body);
     },
     async classrooms(id) {

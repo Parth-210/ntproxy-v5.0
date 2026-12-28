@@ -12,7 +12,7 @@
 /* Heading: the main button first, and the rest slides */
 .back{min-height:2.25rem;margin-top:-.4rem}.title{gap:.8rem}.title h1{font-size:1.75rem}.title .tools:has(>:nth-child(2)){flex:1 0 calc(100% + 2.2rem);flex-wrap:nowrap;gap:.5rem;margin:0 -1.1rem;padding:.1rem 1.1rem;overflow-x:auto;scrollbar-width:none}.title .tools::-webkit-scrollbar{display:none}.title .tools .btn{flex:none;min-height:2.6rem;padding:0 1rem;font-size:.9375rem}.title .tools .btn:not(.soft){order:-2}.title .tools [download]{order:-1}.title .tools .late{order:1}
 .seg{display:flex}.seg button{flex:1;padding:0 .5rem}.filters{margin-top:1rem;gap:.5rem}.sifts{margin-left:-1.1rem;margin-right:-1.1rem;padding-left:1.1rem;padding-right:1.1rem}
-.stats{gap:.6rem;margin-top:1rem}.stats span{font-size:.9375rem;line-height:1.35;display:block}
+.stats{gap:.6rem;margin-top:1rem}.stats>:has(.meter){flex-basis:100%}.stats span{font-size:.9375rem;line-height:1.35;display:block}
 .livebar{margin-top:1rem;gap:.8rem;padding:.8rem .9rem .8rem 1rem}.livebar:has(a.btn){flex-wrap:nowrap}.livebar:has(a.btn)>div{flex:1;min-width:0}.livebar a.btn{width:auto;flex:none;min-height:2.6rem;padding:0 1.1rem;font-size:.9375rem}.livebar p{font-size:.9375rem;line-height:1.35}
 }
 @media (max-width:640px){

@@ -30,7 +30,8 @@ const short = where => `SELECT l.*, n.total, n.present FROM (SELECT s.id, s.name
   LATERAL (SELECT count(*)::int AS total, count(*) FILTER (WHERE a.present)::int AS present FROM attendance a WHERE a.session_id = l.id) n ORDER BY l.started_at DESC`;
 r.get('/overview', h(async () => ({
   ...(await one(`SELECT (SELECT count(*)::int FROM students WHERE active) AS students, (SELECT count(*)::int FROM passkeys k JOIN students s ON s.id = k.student_id WHERE s.active) AS students_ready,
-    (SELECT count(*)::int FROM professors WHERE active) AS professors, (SELECT count(*)::int FROM classrooms WHERE archived_at IS NULL) AS classrooms,
+    (SELECT count(*)::int FROM professors WHERE active) AS professors, (SELECT count(*)::int FROM professors p WHERE p.active AND (p.seen_at IS NOT NULL OR EXISTS (SELECT 1 FROM sessions s JOIN classrooms c ON c.id = s.classroom_id WHERE c.professor_id = p.id))) AS professors_in,
+    (SELECT count(*)::int FROM classrooms WHERE archived_at IS NULL) AS classrooms,
     (SELECT count(*)::int FROM sessions) AS lectures, (SELECT count(*)::int FROM reset_requests WHERE status = 'pending') AS resets`)),
   waiting: await q(`SELECT r.id, r.created_at, s.id AS student, s.name, s.roll, (SELECT count(*)::int FROM reset_requests x WHERE x.student_id = s.id) AS asked FROM reset_requests r JOIN students s ON s.id = r.student_id WHERE r.status = 'pending' ORDER BY r.created_at LIMIT 200`),
   live: await q(short('s.ended_at IS NULL')), latest: (await q(short(counted))).slice(0, 6),
