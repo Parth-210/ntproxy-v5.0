@@ -5,7 +5,7 @@
   // On a slow line every question is a wait, so what the first page needs is asked for together with who is signed in.
   const early = new Map(), [, kind, one] = /^#(class|lecture)=([\w-]+)$/.exec(location.hash) || [];
   for (const p of ['/classrooms', '/projector-password', kind ? (kind === 'class' ? '/classrooms/' : '/sessions/') + one : '/overview']) { const r = NT.api(p); r.catch(() => {}); early.set(p, r); }
-  let memo = {}, rooms = [], view = 'sessions', show = 'all', want = null, at = null, here = null, min = 75, me = {}, watch, known; // known: the projector password has been asked for once
+  let memo = {}, rooms = [], view = 'sessions', show = 'all', want = null, cheer = false, at = null, here = null, min = 75, me = {}, watch, known; // known: the projector password has been asked for once
   const { pct } = NT, phone = matchMedia('(max-width:860px)'), err = () => el('p.err', { role: 'alert', style: 'margin-top:.9rem' });
   const day = d => when(d, { weekday: 'short', day: 'numeric', month: 'short' }), time = d => when(d, { hour: 'numeric', minute: '2-digit' }).replace(/\s/g, '\u00a0'), date = d => when(d, { day: 'numeric', month: 'short' });
   const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`, below = (a, b) => 100 * a < min * b;
@@ -72,7 +72,9 @@
     } catch (x) { if (x.status === 401) return location.replace('/'); if (location.hash === hash) main.replaceChildren(NT.nothing('x', x.status === 404 ? 'This page is gone' : 'This page did not load', x.message, x.status === 404 ? el('button.btn', { onclick: () => go('') }, 'Home') : el('button.btn', { onclick: () => { at = null; route(); } }, 'Try again'))); }
     finally { ready(); }
   }
-  const first = put => { document.title = 'NTProxy'; main.replaceChildren(NT.nothing('people', put > 0 ? 'Create a class' : 'Create your first class', 'Give it a name and add your students. Your sessions and downloads will appear here.', el('button.btn', { onclick: () => create() }, 'New class'), (put > 0 || phone.matches) && el('div.under', phone.matches && howBtn(), put > 0 && el('button', { type: 'button', onclick: archive }, { svg: 'box' }, 'Archived classes')))); };
+  // The example page with a full semester. They have just seen the walkthrough, so it does not open there again.
+  const demo = () => { try { sessionStorage.removeItem('nt-demo'); sessionStorage.setItem('nt-demo-back', Date.now()); } catch {} location.assign('/demo/professor'); };
+  const first = put => { document.title = 'NTProxy'; main.replaceChildren(NT.nothing('people', put > 0 ? 'Create a class' : 'Create your first class', 'Give it a name and add your students. Your sessions and downloads will appear here.', el('div.acts.mid', el('button.btn', { onclick: () => create() }, 'New class'), !put && el('button.btn.soft', { onclick: demo }, 'Show demo')), (put > 0 || phone.matches) && el('div.under', phone.matches && howBtn(), put > 0 && el('button', { type: 'button', onclick: archive }, { svg: 'box' }, 'Archived classes')))); };
 
   /* Home: everything in numbers, each class with its download, the latest sessions and who comes least */
   async function home(hash) {
@@ -159,10 +161,11 @@
   // This may be the professor's own device, so the QR never opens here without asking.
   const askScreen = (yes, run) => ask('Heads up!', el('div', el('p.headsup', { svg: 'screen' }, el('span', el('b', `The QR code opens on this ${phone.matches ? 'phone' : 'screen'}.`), phone.matches ? ' It is too small for a whole class to scan.' : ' So this screen should be the one on the projector.')), el('p.mut', phone.matches ? `It works for a few students at a time, up close. For the whole class, open ${location.host}/projector on the classroom PC and type your projector password.` : `Is the class looking at another computer? Go back, and open ${location.host}/projector on that one.`)), [{ text: 'Go back', kind: 'soft' }, { text: yes, run }]);
   const begin = async c => { const r = await askScreen('Start session here', () => api(`/classrooms/${c.id}/start`, { method: 'POST' })); if (r) toScreen(r.session); };
-  const howTo = c => el('div.how', el('h2', 'Start your first session'), el('p.mut', 'Your sessions and downloads appear here afterwards.'), el('ol',
-    el('li' + (c.students.length ? '.done-step' : ''), el('b', 'Add your students'), c.students.length ? el('p.mut', many(c.students.length, 'student') + ' added') : el('button.link', { onclick: () => add(c) }, 'Add students')),
+  const howTo = c => { const now = cheer && c.students.length > 0, n = el('span', c.students.length); cheer = false; if (now) { n.goal = 0; n.textContent = 0; setTimeout(NT.count, 450, n, c.students.length); }
+    return el('div.how' + (now ? '.fresh' : ''), el('h2', 'Start your first session'), el('p.mut', 'Your sessions and downloads appear here afterwards.'), el('ol',
+    el('li' + (c.students.length ? '.done-step' : ''), el('b', 'Add your students'), c.students.length ? el('p.mut', n, c.students.length === 1 ? ' student added' : ' students added') : el('button.link', { onclick: () => add(c) }, 'Add students')),
     el('li' + (pc.set ? '.done-step' : ''), el('b', 'Set a projector password'), pc.set ? el('p.mut', phone.matches ? 'Done. You can always see it on Home.' : 'Done. You can always see it at the side of this page.') : el('button.link', { onclick: password }, 'Set password')),
-    el('li', el('b', 'Open the projector screen in class'), el('p.mut', `On the classroom PC, go to ${location.host}, press Projector login and type your projector password. Then choose ${c.name}.${c.students.length ? ' To take attendance on this screen instead, press Start session above.' : ''}`))));
+    el('li', el('b', 'Open the projector screen in class'), el('p.mut', `On the classroom PC, go to ${location.host}, press Projector login and type your projector password. Then choose ${c.name}.${c.students.length ? ' To take attendance on this screen instead, press Start session above.' : ''}`)))); };
   const chip = p => el('span.chip.' + (p ? 'ok' : 'no'), p ? 'Present' : 'Absent');
   // One student: every session, and what can be done for them.
   async function student(c, row, after) {
@@ -230,7 +233,8 @@
     } }]);
     if (c) { go('class=' + c.id); add({ ...c, students: [] }); }
   }
-  const add = async c => { if (await Enroll.open(c)) { want = { view: 'students' }; if (location.hash !== '#class=' + c.id) return go('class=' + c.id); at = null; route(); } };
+  // Before the first session, what comes next is shown. Later on, the students who were just added.
+  const add = async c => { if (await Enroll.open(c)) { const held = c.sessions?.length ?? c.sessions; cheer = !held; want = { view: held ? 'students' : 'sessions' }; if (location.hash !== '#class=' + c.id) return go('class=' + c.id); at = null; route(); } };
   // A lecture marked on paper: its day and time, and who was there. Closing it by accident loses nothing until the page is left.
   const drafts = new Map();
   async function past(c) {

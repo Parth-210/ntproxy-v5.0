@@ -1,7 +1,7 @@
 // Keeps the student pages on the phone, so the scanner opens even on a weak
 // network. Attendance itself always goes to the server and is never cached.
 // Files changed? Give NAME the next number, or phones keep the old ones. The tests check this, and say what SUM must be.
-const NAME = 'nt5-70', SUM = 'ebcff78c1f0f', SHELL = ['/student', '/s', '/css/app.css', '/fonts/inter.woff2', '/css/student.css', '/js/common.js', '/js/help.js', '/js/passkey.js', '/js/student.js', '/js/finder.js', '/js/scan.js', '/js/result.js', '/js/install.js', '/vendor/jsqr-1.4.0.js', '/img/logo.svg'];
+const NAME = 'nt5-71', SUM = '7e95476313e1', SHELL = ['/student', '/s', '/css/app.css', '/fonts/inter.woff2', '/css/student.css', '/js/common.js', '/js/help.js', '/js/passkey.js', '/js/student.js', '/js/finder.js', '/js/scan.js', '/js/result.js', '/js/install.js', '/vendor/jsqr-1.4.0.js', '/img/logo.svg'];
 // Everything from one version, or nothing. While an update goes online, the old and the new server both answer for a moment, and
 // a phone with "Desktop site" on is sent another page. Neither may ever be saved as the app, so all of it is checked against SUM.
 self.addEventListener('install', e => e.waitUntil((async () => {

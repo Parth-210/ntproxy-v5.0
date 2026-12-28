@@ -17,7 +17,8 @@ const Guide = (() => {
         body: () => [el('p', find('#pw .btn') ? 'Tap Set password and choose one you will remember. You only do this once.' : 'It stays here, so you can look it up on this phone at any time.'), pc('In class, you type it on the classroom PC to start attendance. You never need your email there.')] },
       { id: 'class', at: '.sechead .pillbtn,.empty .btn', tap: '.sechead .pillbtn,.empty .btn', h: 'Make a class for each subject',
         body: () => [el('p', 'Tap New class, type the subject name, then choose its class list as a CSV file.'), pc('Is the class list on your laptop? Make the class there. It shows up on this phone by itself.')] },
-      day(() => seen().includes('new') || !find('#main section'))],
+      day(() => seen().includes('new') || !find('#main section')),
+      { id: 'report', at: '[data-report]', h: 'Something not working?', body: () => [el('p', 'Tap Report a problem and write what went wrong. You can add a screenshot too.')] }],
     class: [
       { id: 'students', at: '.how li:not(.done-step):first-child .link', tap: '.how li:not(.done-step):first-child .link', h: 'Add your students',
         body: () => [el('p', 'Tap Add students and choose the class list, a CSV file. If it came by mail or WhatsApp, save it on this phone first.'), pc('On a laptop, open this class and add the same file there.')] },
