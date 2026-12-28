@@ -10,7 +10,7 @@ test('files are packed, checked by content, and kept as long as they may be', as
   for (const f of ['js/student.js', 'css/app.css', 'vendor/jsqr-1.4.0.js', 'student.html', 'manifest.json', 'img/logo.svg']) {
     const ua = { 'user-agent': 'Android Mobile' }, p = '/' + f, [br, gz, plain] = [await get(p, { ...ua, 'accept-encoding': 'gzip, deflate, br' }), await get(p, { ...ua, 'accept-encoding': 'gzip' }), await get(p, ua)];
     assert.deepEqual([br.h['content-encoding'], gz.h['content-encoding'], plain.h['content-encoding']], ['br', 'gzip', undefined], f); assert.deepEqual(zlib.brotliDecompressSync(br.body), raw(f)); assert.deepEqual(zlib.gunzipSync(gz.body), raw(f)); assert.deepEqual(plain.body, raw(f));
-    assert.equal(Number(br.h['content-length']), br.body.length); assert.equal(br.h.vary.includes('Accept-Encoding'), true); assert.equal(br.h['cache-control'], 'no-cache');
+    assert.equal(Number(br.h['content-length']), br.body.length); assert.equal(br.h.vary.includes('Accept-Encoding'), true); assert.equal(br.h['cache-control'], /^vendor/.test(f) ? 'public, max-age=31536000, immutable' : /^img/.test(f) ? 'public, max-age=86400' : 'no-cache', f);
     const again = await get(p, { ...ua, 'accept-encoding': 'gzip, deflate, br', 'if-none-match': br.h.etag }); assert.deepEqual([again.status, again.body.length], [304, 0]); assert.notEqual(br.h.etag, gz.h.etag);
   }
   for (const page of ['/professor', '/projector', '/admin', '/practice']) {

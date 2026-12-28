@@ -1,7 +1,10 @@
 (() => {
   const { el, icon, $, ask, toast, when, spin } = NT, main = $('#main'), go = h => { location.hash = h; };
   // Signed out in another tab, or after months without use: the login page, not an error on every button.
-  const api = (...x) => NT.api(...x).catch(e => { if (e.status === 401) location.replace('/'); throw e; });
+  const api = (path, o) => { const soon = !o && early.get(path); early.delete(path); return (soon || NT.api(path, o)).catch(e => { if (e.status === 401) location.replace('/'); throw e; }); };
+  // On a slow line every question is a wait, so what the first page needs is asked for together with who is signed in.
+  const early = new Map(), [, kind, one] = /^#(class|lecture)=([\w-]+)$/.exec(location.hash) || [];
+  for (const p of ['/classrooms', '/projector-password', kind ? (kind === 'class' ? '/classrooms/' : '/sessions/') + one : '/overview']) { const r = NT.api(p); r.catch(() => {}); early.set(p, r); }
   let memo = {}, rooms = [], view = 'sessions', show = 'all', want = null, at = null, here = null, min = 75, me = {}, watch, known; // known: the projector password has been asked for once
   const { pct } = NT, err = () => el('p.err', { role: 'alert', style: 'margin-top:.9rem' });
   const day = d => when(d, { weekday: 'short', day: 'numeric', month: 'short' }), time = d => when(d, { hour: 'numeric', minute: '2-digit' }), date = d => when(d, { day: 'numeric', month: 'short' });
