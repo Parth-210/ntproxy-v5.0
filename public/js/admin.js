@@ -24,7 +24,7 @@
     async classrooms(id) {
       if (id) {
         const c = await api('/classrooms/' + id), t = table(c.students, [['Roll number', s => s.roll, 0, s => s.roll], ['Name', s => s.name, 0, s => s.name], ['Present', s => (s.held ? `${s.present} of ${s.held}` : ''), 1, s => s.present], ['Attendance', s => meter(s.present, s.held), 1, s => (s.held ? s.present / s.held : null)]], s => s.roll + ' ' + s.name, null, nothing('people', 'No students yet', 'The professor has not added a class list.'), 'Search students'); page.back = back('#classrooms', 'Classrooms');
-        return page(c.name, `${c.professor}, ${c.students.length} students${c.archived ? ', archived' : ''}`, [c.archived && el('button.btn.soft', { onclick: e => { const free = NT.spin(e.currentTarget); api(`/classrooms/${id}/restore`, { method: 'POST' }).then(() => { toast('Classroom restored'); route(); }, x => { toast(x.message); free(); }); } }, 'Restore'), !c.archived && el('button.btn.soft', { onclick: async () => { if (await Enroll.open(c)) route(); } }, 'Add students'), el('a.btn.soft', { href: `/api/classrooms/${id}/csv`, download: true }, 'Download')],
+        return page(c.name, `${c.professor}, ${c.students.length} students${c.archived ? ', archived' : ''}`, [c.archived && el('button.btn.soft', { onclick: e => { const free = NT.spin(e.currentTarget); api(`/classrooms/${id}/restore`, { method: 'POST' }).then(() => { toast('Classroom restored'); route(); }, x => { toast(x.message); free(); }); } }, 'Restore'), !c.archived && el('button.btn.soft', { onclick: async () => { if (await Enroll.open(c)) route(); } }, 'Add students'), !c.archived && c.students.length > 0 && el('button.btn.soft', { onclick: () => past(c) }, 'Add past session'), el('a.btn.soft', { href: `/api/classrooms/${id}/csv`, download: true }, 'Download')],
           el('h2.sec', 'Sessions'), c.sessions.length ? table(c.sessions, SES, s => when(s.started_at) + (s.name || ''), s => { location.hash = 'lectures=' + s.id; }).body : el('p.mut', { style: 'margin-top:1.5rem' }, 'No sessions yet.'), el('h2.sec', 'Students'), el('div.filters', t.q), t.body);
       }
       const l = await api('/admin/classrooms'), t = table(l, [['Classroom', c => c.name, 0, c => c.name], ['Professor', c => c.professor, 0, c => c.professor], ['Students', c => c.students, 1, c => c.students], ['Sessions', c => c.lectures, 1, c => c.lectures], ['Attendance', c => (c.percent == null ? el('span.mut', 'None yet') : meter(c.percent, 100)), 1, c => c.percent], ['', c => (c.archived_at ? chip('Archived') : '')]], c => c.name + ' ' + c.professor, c => { location.hash = 'classrooms=' + c.id; }, nothing('people', 'No classrooms yet', 'Professors create their own classrooms. They appear here.'), 'Search classroom or professor');
@@ -51,6 +51,20 @@
   const tag = s => (s.counted || !s.ended_at ? '' : chip(s.archived ? 'Archived' : 'Not counted'));
   const SES = [['Session', s => [s.name || when(s.started_at), ' ', tag(s)]], ['Started', s => when(s.started_at)], ['Present', s => `${s.present} of ${s.total}`, 1], ['By hand', s => s.by_hand, 1]];
 
+  /* A lecture marked on paper: its day and time, and the roll numbers of everyone who was there */
+  async function past(c) {
+    const names = new Map(c.students.map(s => [s.roll, s.name])), session = crypto.randomUUID(), today = new Date(Date.now() + 5.5 * 36e5).toISOString().slice(0, 10);
+    const day = el('input.field', { type: 'date', max: today }), time = el('input.field', { type: 'time' }), who = el('textarea.field', { rows: 6, placeholder: 'UI24CS01, UI24CS02, ...', spellcheck: 'false', style: 'resize:vertical' }), why = el('input.field', { maxlength: 200, value: 'From the paper sheet' }), sum = el('p.mut', { style: 'margin-top:.6rem', 'aria-live': 'polite' }), bad = err();
+    const read = () => [...new Set(who.value.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean))];
+    const tell = () => {
+      const l = read(), odd = l.filter(r => !names.has(r)), n = l.length - odd.length, also = day.value ? c.sessions.filter(s => new Date(+new Date(s.started_at) + 5.5 * 36e5).toISOString().slice(0, 10) === day.value).length : 0;
+      sum.textContent = [l.length ? `${n} present, ${names.size - n} absent.` : 'Everyone you leave out is marked absent.', odd.length ? `Not in this class: ${odd.slice(0, 5).join(', ')}${odd.length > 5 ? ` and ${odd.length - 5} more` : ''}.` : '', also ? `This class already has ${also === 1 ? 'a session' : also + ' sessions'} on that day.` : ''].filter(Boolean).join(' ');
+    };
+    who.oninput = day.oninput = time.oninput = () => { tell(); bad.textContent = ''; }; tell(); const lab = (t, x) => el('label.lab', { style: 'margin-top:.9rem;flex:1' }, t, x);
+    const r = await ask('Add past session', el('div', el('p.mut', { style: 'margin-top:.6rem' }, `For a lecture marked on paper. ${c.professor} will see it, your name and the reason.`), el('div', { style: 'display:flex;gap:.8rem' }, lab('Date', day), lab('Time', time)), lab('Roll numbers of everyone present', who), sum, lab('Reason', why), bad),
+      [{ text: 'Cancel', kind: 'soft' }, { text: 'Save session', run: () => api(`/classrooms/${c.id}/past`, { body: { id: session, date: day.value, time: time.value, present: read(), reason: why.value } }) }]);
+    if (r?.session) { toast('Session saved'); location.hash = 'lectures=' + r.session; }
+  }
   async function lecture(id) {
     const s = await api('/sessions/' + id); let at = new Map(s.marks.map(([r, p, by]) => [r, { p, by }]));
     // Every change asks for a reason, which the professor sees.

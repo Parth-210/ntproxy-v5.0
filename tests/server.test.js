@@ -198,6 +198,26 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     await ok(set(prof, true)); assert.deepEqual(await seen(), [2, 1, -2, false]); await ok(set(prof, false)); assert.deepEqual(await seen(), [1, 1, 0, true]);
     assert.equal((await ok(prof('/sessions/' + good))).decided, null); await assert.rejects(db.q("INSERT INTO session_log (session_id, counts, source, actor_id) VALUES ($1, true, 'admin', 1)", [good]), /check/);
   });
+  await t.test('a lecture marked on paper is saved under its own day', async () => {
+    const four = [70, 71, 72, 73].map(i => rolls[i]), c = await ok(prof('/classrooms', { name: 'Paper', students: four.map(roll => ({ roll })) })), url = `/classrooms/${c.id}/past`;
+    const day = n => new Date(Date.now() + 5.5 * 36e5 - n * 864e5).toISOString().slice(0, 10), good = { id: randomUUID(), date: day(3), time: '09:30', present: [four[0], four[1].toLowerCase(), four[0]], reason: 'From the paper sheet' };
+    for (const b of [prof, other, people[70].b]) assert.equal((await b(url, good)).status, 403);
+    for (const [bad, say] of [[{ reason: '' }, /reason/], [{ date: day(-1) }, /not come/], [{ date: day(400) }, /year/], [{ date: '2026-02-31' }, /date/], [{ date: '' }, /date/], [{ time: '25:00' }, /date/], [{ time: null }, /date/], [{ present: [] }, /present/], [{ present: null }, /./], [{ present: [four[0], rolls[90]] }, new RegExp(rolls[90])]]) { const r = await admin(url, { ...good, ...bad }); assert.equal(r.status, 400, JSON.stringify(bad)); assert.match(r.data.error, say); }
+    assert.equal((await ok(prof('/classrooms/' + c.id))).sessions.length, 0, 'a refused one leaves nothing behind');
+    // Sent many times at once, as on a bad connection, it is still one session.
+    const all = await Promise.all(Array.from({ length: 6 }, () => ok(admin(url, good)))); assert.ok(all.every(r => r.session === good.id));
+    const twins = await Promise.all([1, 2, 3].map(() => admin(url, { ...good, id: randomUUID(), time: '14:00' }))); assert.deepEqual(twins.map(r => r.status).sort(), [200, 409, 409]);
+    assert.equal((await admin(url, { ...good, id: randomUUID() })).status, 409);
+    const page = await ok(prof('/classrooms/' + c.id)), s = page.sessions.find(x => x.id === good.id); assert.equal(page.sessions.length, 2);
+    assert.equal(s.started_at, new Date(`${day(3)}T09:30:00+05:30`).toISOString()); assert.deepEqual([s.present, s.total, s.counted, !!s.ended_at], [2, 4, true, true]);
+    assert.deepEqual((await ok(people[70].b('/my/classes'))).filter(x => x.id === c.id).map(x => [x.held, x.present]), [[2, 2]]); assert.deepEqual((await ok(people[73].b('/my/classes'))).filter(x => x.id === c.id).map(x => [x.held, x.present]), [[2, 0]]);
+    const log = await ok(prof(`/sessions/${good.id}/history`)); assert.deepEqual([log.length, log[0].by, log[0].reason], [2, 'Admin', 'From the paper sheet']);
+    assert.match(await ok(prof(`/classrooms/${c.id}/csv`)), new RegExp(day(3) + ' 09:30'));
+    // It is an ordinary session: the professor can correct it, and can still start a new one.
+    await ok(prof(`/sessions/${good.id}/marks`, { marks: [{ id: randomUUID(), roll: four[2], present: true }] })); assert.equal((await ok(prof('/classrooms/' + c.id))).sessions.find(x => x.id === good.id).present, 3);
+    const { session } = await ok(prof(`/classrooms/${c.id}/start`, {})); assert.notEqual(session, good.id); await ok(prof(`/sessions/${session}/end`, {}));
+    const room2 = await ok(prof('/classrooms', { name: 'Paper 2', students: four.map(roll => ({ roll })) })); assert.equal((await admin(`/classrooms/${room2.id}/past`, good)).status, 404);
+  });
   await t.test('the scanner hears only about its own running classes', async () => {
     const c = (await ok(prof('/classrooms'))).find(x => x.name === 'Maths'), now = i => ok(people[i].b('/my/now')); assert.deepEqual(await now(60), []);
     const { session } = await ok(prof(`/classrooms/${c.id}/start`, {})); assert.deepEqual(await now(60), [{ name: 'Maths', present: false, open: true }]); assert.deepEqual(await now(0), []);
