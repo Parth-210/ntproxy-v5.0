@@ -50,7 +50,7 @@ const Enroll = (() => {
           ...(add.length ? review(add) : []), gone.length ? el('label.check', sweep, el('span', `Also remove the ${many(gone.length, 'student')} here who ${gone.length === 1 ? 'is' : 'are'} not in this file`)) : '', err); return done();
       }
       const pick = el('input', { type: 'file', accept: '.csv,text/csv,text/plain', hidden: true }), btn = el('button.btn.soft', { type: 'button', onclick: () => pick.click() }, 'Choose file');
-      const area = el('div.drop', el('span.badge', { svg: 'down' }), el('p', el('b', 'Drop your class list here')), el('p.mut', 'Use the student sheet you get for this subject, saved as a CSV. Every roll number is checked against the college list before anything is added.'), btn, pick);
+      const area = el('div.drop', el('span.badge', { svg: 'down' }), el('p', el('b', matchMedia('(max-width:860px)').matches ? 'Choose your class list' : 'Drop your class list here')), el('p.mut', 'Use the student sheet you get for this subject, saved as a CSV. Every roll number is checked against the college list before anything is added.'), btn, pick);
       const read = async f => {
         err.textContent = ''; if (!f) return;
         if (f.size > 900000 && !/\.xls/i.test(f.name)) { err.textContent = 'This file is too large to be a class list.'; return; }
