@@ -34,6 +34,8 @@ function build({ packed = !dev } = {}) {
   api.use(require('./routes/classes'));
   api.use((req, res) => res.status(404).json({ error: 'Not found.' }));
   app.use('/api', api);
+  // Search engines should show the login page and nothing behind it.
+  app.use((req, res, next) => { if (/^\/(s|student|phone|professor|projector|admin|practice|demo)\b/i.test(req.path)) res.set('X-Robots-Tag', 'noindex'); next(); });
   // The QR's link is in capitals, and file names on the server are not.
   app.use((req, res, next) => { if (req.path === '/S') req.url = '/s' + req.url.slice(2); next(); });
   // On a computer, the student pages only say to open them on a phone.

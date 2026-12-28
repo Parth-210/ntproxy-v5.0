@@ -22,6 +22,9 @@ test('files are packed, checked by content, and kept as long as they may be', as
   assert.match((await get('/')).body.toString(), /<title>/); assert.equal((await get('/index.html')).h['content-type'], 'text/html; charset=utf-8'); assert.equal((await get('/nothing-here')).status, 404); assert.equal((await get('/../package.json')).status, 404);
   assert.match((await get('/fonts/inter.woff2')).h['cache-control'], /immutable/); assert.match((await get('/img/iiit-surat.webp')).h['cache-control'], /86400/); assert.equal((await get('/sw.js')).h['cache-control'], 'no-cache');
   assert.equal((await get('/student', { 'user-agent': 'Windows NT 10.0' })).h['cache-control'], 'no-store', 'a computer still gets the phone page');
+  // Search engines find the login page, and nothing behind it.
+  assert.equal((await get('/')).h['x-robots-tag'], undefined); for (const p of ['/admin', '/admin.html', '/professor', '/projector', '/student', '/s', '/practice', '/demo/student']) assert.match((await get(p)).h['x-robots-tag'], /noindex/, p);
+  assert.match((await get('/robots.txt')).body.toString(), /Sitemap: https:\/\/ntproxy\.in\/sitemap\.xml/); assert.match((await get('/sitemap.xml')).body.toString(), /<loc>https:\/\/ntproxy\.in\/<\/loc>/);
   const head = await get('/js/common.js', { 'accept-encoding': 'br' }, 'HEAD'); assert.equal(head.body.length, 0); assert.ok(Number(head.h['content-length']) > 1000);
   server.closeAllConnections(); server.close();
 });
