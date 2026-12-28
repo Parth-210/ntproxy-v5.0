@@ -45,6 +45,8 @@ function build({ packed = !dev } = {}) {
     drill ||= (small ? small.page('/projector.html') : fs.readFileSync(path.join(pub, 'projector.html'), 'utf8')).replace('<script src="/js/common.js', '<script src="/js/example.js"></script><script src="/js/practice.js"></script>$&');
     res.set({ 'Cache-Control': 'no-cache', 'X-Frame-Options': 'SAMEORIGIN', 'Content-Security-Policy': res.get('Content-Security-Policy').replace("frame-ancestors 'none'", "frame-ancestors 'self'") }).type('html').send(drill);
   });
+  // Examples of every page with made-up people, opened by typing student, prof or admin on the login page.
+  app.use('/demo', require('./lib/demo')(f => (small ? small.page(f) : fs.readFileSync(path.join(pub, f), 'utf8'))));
   let site; app.get('/site-qr.svg', (req, res, next) => { (site ||= QR.toString(origin + '/', { type: 'svg', margin: 0, errorCorrectionLevel: 'M' })).then(x => res.type('svg').set('Cache-Control', 'public, max-age=86400').send(x), next); });
   // Pages hold no private data; everything comes from the API, which checks who is asking.
   // People type addresses their own way, such as /Projector or /projector/.

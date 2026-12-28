@@ -13,11 +13,14 @@
   const sent = () => { const c = keep(); return c && Date.now() - c.at < 600e3 ? c : null; };
   async function send(email, lost, again) { const r = await api('/code', { body: { email, lost, again, ...(Passkey.works() ? {} : { passkey: false }) }, timeout: 30000 }); if (!r.request) return r; const c = { ...r, lost, at: Date.now() }; keep(c); return c; }
 
+  // One of these words instead of an email opens an example with made-up people. Nothing in it reaches the server.
+  const EXAMPLES = { student: 'student', prof: 'professor', professor: 'professor', projector: 'projector', admin: 'admin' };
   function email(value = '', note = '') {
     const e = err(note), input = el('input', { type: 'email', autocomplete: 'email', autocapitalize: 'off', spellcheck: 'false', placeholder: phone ? 'yourroll@iiitsurat.ac.in' : 'name@iiitsurat.ac.in', 'aria-label': 'College email', required: true }), go = el('button.go', { 'aria-label': 'Continue', svg: 'right' });
     input.value = value;
     put(logo(96), el('h1', 'NTProxy'), trust(), el('form', { novalidate: true, onsubmit: ev => { ev.preventDefault(); run(go, e, async () => {
-      let v = input.value.trim().toLowerCase(); if (v && !v.includes('@')) v += '@iiitsurat.ac.in';
+      let v = input.value.trim().toLowerCase(); if (EXAMPLES.hasOwnProperty(v)) { try { sessionStorage.removeItem('nt-demo'); } catch {} return location.assign('/demo/' + EXAMPLES[v]); }
+      if (v && !v.includes('@')) v += '@iiitsurat.ac.in';
       const c = sent(); if (c?.email === v && Date.now() - c.at < CodeStep.WAIT) return code(c); // came back within the wait: that code still works
       try { const r = await send(v); r.next === 'passkey' ? returning(v) : code(r); } catch (x) { if (x.code === 'phone') return location.assign('/student'); if (x.code === 'browser') return put(Help.browser()); throw x; }
     }); } }, el('div.pill.panel', input, go)), !phone && el('p', { style: 'margin-top:1.1rem;font-weight:500' }, 'For professors'), e, !phone && el('a.btn.soft', { href: '/projector', style: 'margin-top:2.5rem' }, 'Projector login'));
