@@ -107,24 +107,28 @@ const NT = (() => {
   // A searchable, sortable table. cols: { h, v: row => cell, s: row => sort value, r: right-aligned, c: class }
   // own: true on the first column when its cell brings its own buttons.
   // pick: { set, key, change } adds checkboxes; Shift selects a run. memo: remembers the search and the order for the next table.
-  function table({ rows, cols, find, open, pick, none = 'Nothing matches your search.', empty, place = 'Search', sort, memo = {} }) {
-    let by = memo.by ?? sort?.[0] ?? -1, dir = memo.dir ?? sort?.[1] ?? 1, all = rows, keep = () => true, hits = [], last = -1;
+  // match: text => row => true, in place of the usual search. keep: the first filter. seen: told what is shown after every change.
+  // A long list is drawn a part at a time, the next one when its end comes near.
+  function table({ rows, cols, find, open, pick, none = 'Nothing matches your search.', empty, place = 'Search', sort, memo = {}, match, seen, keep = () => true }) {
+    let by = memo.by ?? sort?.[0] ?? -1, dir = memo.dir ?? sort?.[1] ?? 1, all = rows, hits = [], last = -1, drawn = 0; const near = typeof IntersectionObserver === 'function' && new IntersectionObserver(e => { if (e.some(x => x.isIntersecting)) more(); }, { rootMargin: '1500px' });
     const tb = el('tbody'), note = el('p.mut.note'), q = el('input', { type: 'search', placeholder: place, 'aria-label': place }), box = el('label.search', { svg: 'search' }, q);
     const allBox = pick && el('input', { type: 'checkbox', 'aria-label': 'Select everyone shown', onchange: () => { hits.forEach(r => pick.set[allBox.checked ? 'add' : 'delete'](pick.key(r))); fill(); pick.change(); } });
     const tick = (i, on, shift) => { const [a, b] = shift && last >= 0 ? [Math.min(last, i), Math.max(last, i)] : [i, i]; for (let j = a; j <= b; j++) pick.set[on ? 'add' : 'delete'](pick.key(hits[j])); last = i; mark(); pick.change(); };
     const mark = () => { [...tb.children].forEach((tr, i) => { const on = pick.set.has(pick.key(hits[i])); tr.classList.toggle('on', on); tr.firstChild.firstChild.checked = on; }); const n = hits.filter(r => pick.set.has(pick.key(r))).length; allBox.checked = n > 0 && n === hits.length; allBox.indeterminate = n > 0 && n < hits.length; };
     const heads = cols.map((c, i) => el('th' + (c.r ? '.r' : '') + (c.c ? '.' + c.c : ''), { scope: 'col' }, c.s ? el('button', { type: 'button', onclick: () => { dir = by === i ? -dir : c.r ? -1 : 1; by = i; fill(); } }, c.h) : c.h));
     function fill() {
-      memo.q = q.value; if (by >= 0) { memo.by = by; memo.dir = dir; } const k = q.value.trim().toLowerCase(); let hit = all.filter(r => keep(r) && find(r).toLowerCase().includes(k));
+      memo.q = q.value; if (by >= 0) { memo.by = by; memo.dir = dir; } const k = q.value.trim().toLowerCase().split(/\s+/), ok = match ? match(q.value) : r => { const t = find(r).toLowerCase(); return k.every(w => t.includes(w)); }; let hit = all.filter(r => keep(r) && ok(r));
       if (by >= 0) { const f = cols[by].s; hit = [...hit].sort((a, b) => { const x = f(a), y = f(b); return (x == null) - (y == null) || (typeof x === 'number' ? x - y : String(x).localeCompare(String(y), 'en', { numeric: true })) * dir; }); }
       hits = hit; last = -1;
       heads.forEach((h, i) => (cols[i].s ? h.setAttribute('aria-sort', i === by ? (dir > 0 ? 'ascending' : 'descending') : 'none') : 0));
-      note.textContent = hit.length > 300 ? `Showing 300 of ${hit.length}. Search to narrow it down.` : hit.length ? '' : all.length ? none : '';
-      tb.replaceChildren(...hit.slice(0, 300).map(r => el('tr' + (open || pick ? '.go' : ''), pick ? { onclick: e => { const i = hits.indexOf(r), box = e.target.closest('input'); if (e.shiftKey) getSelection().removeAllRanges(); tick(i, box ? box.checked : !pick.set.has(pick.key(r)), e.shiftKey); } } : open ? { onclick: e => e.target.closest('button,a,input') || open(r) } : {}, pick && el('td.tick', el('input', { type: 'checkbox', 'aria-label': 'Select ' + pick.key(r) })), cols.map((c, i) => { const x = c.v(r), k = (c.r ? '.r' : '') + (c.c ? '.' + c.c : ''); return i ? el('td' + k, { 'data-h': !/^(Name|Status|Email)?$/.test(c.h) && c.h }, x ?? '') : el('th' + k, { scope: 'row' }, open && !pick && !c.own ? el('button', { type: 'button', onclick: () => open(r) }, x) : x); }))));
-      if (pick) mark();
+      note.textContent = hit.length ? '' : all.length ? none : ''; tb.replaceChildren(); drawn = 0; more(); seen?.(hits);
+    }
+    function more() {
+      if (drawn >= hits.length) return false; tb.append(...hits.slice(drawn, near ? drawn + 120 : undefined).map(r => el('tr' + (open || pick ? '.go' : ''), pick ? { onclick: e => { const i = hits.indexOf(r), box = e.target.closest('input'); if (e.shiftKey) getSelection().removeAllRanges(); tick(i, box ? box.checked : !pick.set.has(pick.key(r)), e.shiftKey); } } : open ? { onclick: e => e.target.closest('button,a,input') || open(r) } : {}, pick && el('td.tick', el('input', { type: 'checkbox', 'aria-label': 'Select ' + pick.key(r) })), cols.map((c, i) => { const x = c.v(r), k = (c.r ? '.r' : '') + (c.c ? '.' + c.c : ''); return i ? el('td' + k, { 'data-h': !/^(Name|Status|Email)?$/.test(c.h) && c.h }, x ?? '') : el('th' + k, { scope: 'row' }, open && !pick && !c.own ? el('button', { type: 'button', onclick: () => open(r) }, x) : x); }))));
+      drawn = tb.children.length; if (pick) mark(); if (near) { near.disconnect(); if (drawn < hits.length) near.observe(tb.lastChild); } return true;
     }
     q.value = memo.q || ''; q.oninput = fill; fill();
-    return { search: box, set: r => { all = r; fill(); }, filter: f => { keep = f; fill(); }, shown: () => hits, redraw: fill, body: rows.length || !empty ? [el('div.scroll' + (pick ? '' : '.cards'), el('table', el('thead', el('tr', pick && el('th.tick', allBox), heads)), tb)), note] : [empty] };
+    return { search: box, set: r => { all = r; fill(); }, filter: f => { keep = f; fill(); }, shown: () => hits, redraw: fill, more, body: rows.length || !empty ? [el('div.scroll' + (pick ? '' : '.cards'), el('table', el('thead', el('tr', pick && el('th.tick', allBox), heads)), tb)), note] : [empty] };
   }
   const nothing = (svg, head, say, ...more) => el('div.empty', el('span.badge', { svg }), el('h2', head), el('p', say), ...more);
   // 100% only when nobody is missing.
@@ -136,7 +140,8 @@ const NT = (() => {
     const t0 = performance.now(), go = t => { const p = Math.min(1, (t - t0) / 350); n.textContent = Math.round(from + (to - from) * (1 - (1 - p) ** 3)); if (p < 1) n.raf = requestAnimationFrame(go); }; n.raf = requestAnimationFrame(go);
   }
   // Always the time in Surat, because a classroom computer can be set to the wrong part of the world.
-  const when = (d, o) => new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', ...(o || { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) });
+  const usual = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }); // made once, because long lists use it thousands of times
+  const when = (d, o) => (o ? new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', ...o }) : usual.format(new Date(d))), today = (d = Date.now()) => new Date(+new Date(d) + 5.5 * 36e5).toISOString().slice(0, 10);
 
   // Follows the phone or computer until someone chooses here. The classroom screen starts light, which reads best on a projector.
   const dark = matchMedia('(prefers-color-scheme: dark)'), own = () => (dark.matches && !root.classList.contains('screen') ? 'dark' : 'light');
@@ -144,5 +149,5 @@ const NT = (() => {
   document.addEventListener('DOMContentLoaded', () => { theme(root.dataset.theme); document.querySelectorAll('[data-report]:empty').forEach(b => b.replaceWith(tell())); });
   document.addEventListener('click', e => { if (e.target.closest('[data-theme-switch]')) flip(); const b = e.target.closest('[data-report]'); if (b) report(b); });
   const flip = () => { const t = root.dataset.theme === 'dark' ? 'light' : 'dark'; saved('nt-theme', t); theme(t); };
-  return { tell, note, place, last: () => last, api, el, icon, toast, ask, menu, flip, spin, loading, initials, table, nothing, count, pct, when, saved, useScreen: v => { screen = v; }, $: s => document.querySelector(s) };
+  return { tell, note, place, last: () => last, api, el, icon, toast, ask, menu, flip, spin, loading, initials, table, nothing, count, pct, when, day: today, saved, useScreen: v => { screen = v; }, $: s => document.querySelector(s) };
 })();

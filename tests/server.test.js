@@ -18,7 +18,7 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
   const db = require('../lib/db'), { build } = require('../server'), qr = require('../lib/qr'), Phone = require('./phone'), codes = require('../lib/mail').capture();
   db.connect(url);
   await db.q('DROP SCHEMA public CASCADE'); await db.q('CREATE SCHEMA public'); await db.q(fs.readFileSync(path.join(__dirname, '../schema.sql'), 'utf8'));
-  await db.q('DROP TABLE report_images, reports'); for (let i = 0; i < 2; i++) await require('../routes/reports').ready(); // the live database got this table later, and every start asks again
+  await db.q('DROP TABLE report_images, reports'); await db.q('ALTER TABLE professors DROP COLUMN seen_at'); for (let i = 0; i < 2; i++) await require('../lib/upgrade')(); // the live database got this table later, and every start asks again
   const N = 200, rolls = Array.from({ length: N }, (_, i) => 'UI24CS' + String(i + 1).padStart(3, '0')), mail = r => r.toLowerCase() + '@iiitsurat.ac.in';
   await db.q('INSERT INTO students (roll, name, email) SELECT x, $2 || x, lower(x) || $3 FROM unnest($1::text[]) x', [rolls, 'Student ', '@iiitsurat.ac.in']);
   await db.q(`INSERT INTO students (roll, name, email) VALUES ('UI24EC001','New Person','ui24ec001@iiitsurat.ac.in')`);
@@ -305,6 +305,11 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     const b = browser(); assert.equal((await signIn(b, mail(rolls[1]), true)).next, 'passkey'); await ok(b('/passkey/reset', {})); await ok(b('/passkey/reset', {}));
     const [q] = await ok(admin('/admin/resets')); assert.equal((await prof('/admin/resets')).status, 403); await ok(admin('/admin/resets/' + q.id, { approve: true }));
     assert.equal((await ok(people[1].b('/me'))).user, null); const o = await ok(browser()('/passkey/options', {})); assert.equal((await browser()('/passkey/login', { id: o.id, response: people[1].ph.get(o.options) })).data.code, 'no-passkey');
+    // The lists: whole, with what the filters need, and counted by the same rule as everywhere else.
+    const [L, S, P, C] = await Promise.all(['/lectures', '/people/students', '/people/professors', '/classrooms'].map(x => ok(admin('/admin' + x)))), n = async s => (await db.one(s)).n, top = await ok(admin('/admin/overview'));
+    assert.equal(L.length, await n('SELECT count(*)::int AS n FROM sessions')); assert.equal(S.length, await n('SELECT count(*)::int AS n FROM students')); assert.equal(S.filter(s => s.ready && s.active).length, top.students_ready); assert.ok(S.filter(s => s.ready).every(s => s.passkey_at)); assert.ok(L.every(l => P.some(p => p.id === l.professor_id) && C.some(c => c.id === l.classroom)));
+    const sum = (l, k) => l.reduce((a, b) => a + b[k], 0), on = L.filter(l => l.counted); assert.equal(sum(S, 'held'), sum(on, 'total')); assert.equal(sum(S, 'present'), sum(on, 'present')); assert.equal(sum(C, 'lectures'), on.length); assert.equal(sum(P, 'sessions'), L.length); assert.ok(P.find(p => p.name === 'Prof One').seen_at); assert.ok(P.every(p => p.projector_key === undefined && p.projector_sealed === undefined));
+    const never = await db.one("INSERT INTO professors (name, email) VALUES ('Never Here', 'never@iiitsurat.ac.in') RETURNING id"), him = (await ok(admin('/admin/people/professors'))).find(p => p.id === never.id); assert.deepEqual([him.seen_at, him.password, him.classes, him.sessions], [null, false, 0, 0]);
     for (const p of ['/admin/overview', '/admin/classrooms', '/admin/lectures', '/admin/changes', '/admin/people/students', '/admin/people/admins']) await ok(admin(p));
   });
   await t.test('the professor home page agrees with the class pages', async () => {

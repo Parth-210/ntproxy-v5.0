@@ -69,7 +69,7 @@ async function main() {
   if (!require('./lib/mail').ready()) throw new Error('Email is not set up. Add the SES settings, see README.md.');
   db.connect();
   await db.one('SELECT 1 FROM students LIMIT 1');
-  await reports.ready().catch(e => console.error('Reports have no table:', e.message)); // attendance works without them
+  await require('./lib/upgrade')().catch(e => console.error('The database is not up to date:', e.message)); // attendance works without it
   setInterval(() => tidy().catch(e => console.error('Tidy failed:', e.message)), 10 * 60e3).unref();
   const port = process.env.PORT || 3000;
   const server = build().listen(port, () => console.log('NTProxy 5.0 is on port ' + port));

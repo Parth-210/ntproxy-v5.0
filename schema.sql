@@ -17,6 +17,7 @@ CREATE TABLE professors (
   email TEXT NOT NULL UNIQUE CHECK (email = lower(btrim(email))),
   projector_key TEXT UNIQUE, -- keyed hash of the projector password the professor chose
   projector_sealed TEXT, -- the same password, encrypted, so its professor can read it on their page
+  seen_at TIMESTAMPTZ, -- last login, or last day of use
   active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );

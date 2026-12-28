@@ -1,5 +1,5 @@
 // What went wrong for someone: in their own words, or noted by the page by itself. Read on the admin page.
-const fs = require('fs'), path = require('path'), { q, tx } = require('../lib/db'), { h, fail, limiter } = require('../lib/http'), { load } = require('../lib/auth');
+const { tx } = require('../lib/db'), { h, fail, limiter } = require('../lib/http'), { load } = require('../lib/auth');
 const r = require('express').Router();
 // Many students share one address, so only a flood is stopped. A note that does not fit is dropped without a word.
 const written = limiter(20, 60 * 60e3), here = limiter(150, 60 * 60e3), noted = limiter(300, 60 * 60e3), all = limiter(4000, 24 * 60 * 60e3);
@@ -22,6 +22,4 @@ r.post('/report', h(async (req, res) => {
     for (const [n, x] of pics.entries()) await run('INSERT INTO report_images (report_id, n, data) VALUES ($1, $2, $3)', [r.id, n, x]); });
   return { ok: true };
 }));
-// The live database was made before these tables existed, so the server adds them when it starts.
-r.ready = async () => { const sql = fs.readFileSync(path.join(__dirname, '../schema.sql'), 'utf8'); for (const t of ['reports', 'report_images']) await q(new RegExp(`CREATE TABLE ${t} [\\s\\S]*?\\n\\);`).exec(sql)[0].replace('TABLE', 'TABLE IF NOT EXISTS')); };
 module.exports = r;
