@@ -7,7 +7,7 @@ const Guide = (() => {
   const pic = n => { const i = el('i', DRAWN[n] ? {} : { svg: n }); if (DRAWN[n]) i.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${DRAWN[n]}</svg>`; return i; };
   const pc = (...t) => el('p.g-pc', pic('screen'), el('span', ...t));
 
-  // How a class goes. It is told before the first session: on Home, or in the new class once it has students.
+  // How a class goes. It is told before the first session, or when How it works is pressed: on Home, or in the new class once it has students.
   const day = need => ({ id: 'day', need, h: 'Taking attendance in class', body: () => [el('ol.g-list', step(`Open ${host}/projector`, 'On the classroom PC, in any browser.'), step('Type your projector password', 'Then choose your class. The QR opens.'), step('Students scan the QR', 'Press End session when everyone is done.')), el('p', 'You see who came right here, on this phone.')] });
   // at: what it points at, and without that on the page it waits. tap: what can be pressed right there. alone: not part of a row.
   const STEPS = {
@@ -17,7 +17,7 @@ const Guide = (() => {
         body: () => [el('p', find('#pw .btn') ? 'Tap Set password and choose one you will remember. You only do this once.' : 'It stays here, so you can look it up on this phone at any time.'), pc('In class, you type it on the classroom PC to start attendance. You never need your email there.')] },
       { id: 'class', at: '.sechead .pillbtn,.empty .btn', tap: '.sechead .pillbtn,.empty .btn', h: 'Make a class for each subject',
         body: () => [el('p', 'Tap New class, type the subject name, then choose its class list as a CSV file.'), pc('Is the class list on your laptop? Make the class there. It shows up on this phone by itself.')] },
-      day(() => !find('#main section'))],
+      day(() => seen().includes('new') || !find('#main section'))],
     class: [
       { id: 'students', at: '.how li:not(.done-step):first-child .link', tap: '.how li:not(.done-step):first-child .link', h: 'Add your students',
         body: () => [el('p', 'Tap Add students and choose the class list, a CSV file. If it came by mail or WhatsApp, save it on this phone first.'), pc('On a laptop, open this class and add the same file there.')] },
