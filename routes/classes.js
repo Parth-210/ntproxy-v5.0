@@ -36,6 +36,8 @@ const fill = (run, room, students) => run('INSERT INTO roster (classroom_id, rol
 r.get('/classrooms', screen, h(req => q(`SELECT c.id, c.name, (SELECT count(*)::int FROM roster WHERE classroom_id = c.id) AS students,
   (SELECT id FROM sessions WHERE classroom_id = c.id AND ended_at IS NULL) AS live, (SELECT max(started_at) FROM sessions WHERE classroom_id = c.id) AS last
   FROM classrooms c WHERE c.professor_id = $1 AND c.archived_at IS NULL ORDER BY c.name`, [req.user.role === 'admin' ? 0 : req.user.id])));
+// Put away by its professor. It can always be brought back.
+r.get('/classrooms/archived', need('professor'), h(req => q(`SELECT c.id, c.name, (SELECT count(*)::int FROM sessions WHERE classroom_id = c.id) AS sessions FROM classrooms c WHERE c.professor_id = $1 AND c.archived_at IS NOT NULL ORDER BY c.archived_at DESC`, [req.user.id])));
 // The groups of students in each classroom, for its one-line description.
 const groups = (where, v) => q(`SELECT DISTINCT r.classroom_id AS classroom, t.program, t.branch, t.specialization, t.admission_year AS year FROM roster r JOIN classrooms c ON c.id = r.classroom_id JOIN students t ON t.roll = r.roll WHERE ${where}`, v);
 // Who came how often, for everyone now on the list. The condition picks the classrooms c.
@@ -51,7 +53,7 @@ async function records(where, v) {
 // The home page: every classroom in numbers, the latest sessions, and who comes least.
 r.get('/overview', need('professor'), h(async req => {
   const mine = 'c.professor_id = $1 AND c.archived_at IS NULL', me = [req.user.id];
-  const [rooms, people, mix, sessions, recent] = await Promise.all([
+  const [rooms, people, mix, sessions, recent, { archived }] = await Promise.all([
     q(`SELECT c.id, c.name, (SELECT count(*)::int FROM sessions s WHERE s.classroom_id = c.id AND ${counted}) AS sessions FROM classrooms c WHERE ${mine} ORDER BY c.name`, me),
     records(mine, me), groups(mine, me),
     q(`SELECT l.id, l.name, l.started_at, l.ended_at, l.classroom, l.class, l.nth, n.total, n.present FROM (SELECT s.id, s.name, s.started_at, s.ended_at, c.id AS classroom, c.name AS class, row_number() OVER (PARTITION BY c.id ORDER BY s.started_at, s.id)::int AS nth
@@ -59,10 +61,11 @@ r.get('/overview', need('professor'), h(async req => {
       LATERAL (SELECT count(*)::int AS total, count(*) FILTER (WHERE a.present)::int AS present FROM attendance a WHERE a.session_id = l.id) n ORDER BY l.ended_at IS NULL DESC, l.started_at DESC`, me),
     // The last sessions of each class, for its small chart.
     q(`SELECT l.classroom, l.id, l.started_at, n.total, n.present FROM (SELECT c.id AS classroom, s.id, s.started_at FROM classrooms c, LATERAL (SELECT s.id, s.started_at FROM sessions s WHERE s.classroom_id = c.id AND ${counted} ORDER BY s.started_at DESC LIMIT 10) s WHERE ${mine}) l,
-      LATERAL (SELECT count(*)::int AS total, count(*) FILTER (WHERE a.present)::int AS present FROM attendance a WHERE a.session_id = l.id) n ORDER BY l.started_at`, me)
+      LATERAL (SELECT count(*)::int AS total, count(*) FILTER (WHERE a.present)::int AS present FROM attendance a WHERE a.session_id = l.id) n ORDER BY l.started_at`, me),
+    one('SELECT count(*)::int AS archived FROM classrooms WHERE professor_id = $1 AND archived_at IS NOT NULL', me)
   ]);
   const low = people.filter(p => 100 * p.present < min * p.held), add = (l, k) => l.reduce((n, p) => n + p[k], 0);
-  return { min, students: new Set(people.map(p => p.roll)).size, low: new Set(low.map(p => p.roll)).size, sessions,
+  return { min, archived, students: new Set(people.map(p => p.roll)).size, low: new Set(low.map(p => p.roll)).size, sessions,
     classes: rooms.map(c => { const l = people.filter(p => p.classroom === c.id); return { ...c, batch: blend(mix.filter(g => g.classroom === c.id)), students: l.length, held: add(l, 'held'), present: add(l, 'present'), low: low.filter(p => p.classroom === c.id).length, recent: recent.filter(s => s.classroom === c.id).map(({ classroom, ...s }) => s) }; }),
     lowest: low.sort((a, b) => a.present / a.held - b.present / b.held || b.held - a.held).slice(0, 4) };
 }));
@@ -197,7 +200,7 @@ r.post('/sessions/:id/counts', prof, h(async req => {
 // whole picture, so a missed reply can never leave the count wrong.
 r.get('/sessions/:id/live', screen, h(async req => {
   const s = await S.open(req.user, uuid(req.params.id)), now = Date.now(), open = !s.ended_at && now < +s.qr_closes_at;
-  return { ended: !!s.ended_at, name: s.name, marks: await marksOf(s.id), size: (await one('SELECT count(*)::int AS n FROM attendance WHERE session_id = $1', [s.id])).n,
+  return { now, ended: !!s.ended_at, name: s.name, class: s.class_name, marks: await marksOf(s.id), size: (await one('SELECT count(*)::int AS n FROM attendance WHERE session_id = $1', [s.id])).n,
     closes_in: open ? s.qr_closes_at - now : 0, codes: open ? ahead(s.id, now, Number(req.query.from) || 0) : [] };
 }));
 r.post('/sessions/:id/marks', screen, h(async req => {
@@ -293,7 +296,7 @@ function weak(p, who) {
   if (p.length > 64) return 'Use 64 characters or fewer.';
   // Ignoring digits and symbols, it must not just be their own name or email.
   const word = p.replace(/[^\p{L}]/gu, ''), own = (who.name + ' ' + who.email.split('@')[0]).toLowerCase().split(/[^\p{L}]+/u).filter(x => x.length > 2);
-  if (word && (own.includes(word) || own.join('').includes(word))) return "Don't use your own name. Students would guess it first.";
+  if (word.length > 2 && own.join('').includes(word)) return "Don't use your own name. Students would guess it first.";
   if (COMMON.test(p) || /^(.)\1+$/.test(p) || '01234567890123456789 98765432109876543210'.includes(p)) return 'That is too easy to guess. Choose another.';
 }
 // Only the professor's own sign-in can read it. A projector sign-in never can.

@@ -1,4 +1,7 @@
 // Shared by every page: theme, server calls, small building blocks.
+// Classroom computers are not always up to date, so the two newer things NTProxy needs are added where they are missing.
+if (!Array.prototype.at) Object.defineProperty(Array.prototype, 'at', { value(i) { return this[i < 0 ? this.length + i : i]; }, writable: true, configurable: true });
+if (!crypto.randomUUID) crypto.randomUUID = () => { const b = crypto.getRandomValues(new Uint8Array(16)); b[6] = b[6] & 15 | 64; b[8] = b[8] & 63 | 128; return [...b].map((x, i) => ([4, 6, 8, 10].includes(i) ? '-' : '') + x.toString(16).padStart(2, '0')).join(''); };
 const NT = (() => {
   const root = document.documentElement;
   const saved = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { return null; } };
@@ -40,7 +43,7 @@ const NT = (() => {
   // toast('Saved') or toast('Marked absent', { text: 'Undo', run }).
   function toast(msg, act, ms = act ? 7000 : 3500) {
     document.getElementById('toast')?.remove(); const t = el('div', { id: 'toast', role: 'status' }, el('span', msg), act && el('button', { type: 'button', onclick: () => { t.remove(); act.run(); } }, act.text));
-    (document.querySelector('dialog[open]') || document.body).append(t); clearTimeout(tt); tt = setTimeout(() => { t.classList.add('bye'); setTimeout(() => t.remove(), 200); }, ms);
+    (document.querySelector('dialog[open]:not(.bye)') || document.body).append(t); clearTimeout(tt); tt = setTimeout(() => { t.classList.add('bye'); setTimeout(() => t.remove(), 200); }, ms);
   }
   const spin = b => { b.classList.add('busy'); b.disabled = true; return () => { b.classList.remove('busy'); b.disabled = false; }; };
   // A question with its own buttons. Resolves to the value of the one pressed, or null.
@@ -77,16 +80,16 @@ const NT = (() => {
   const initials = n => String(n).replace(/^(prof|dr|mr|ms|mrs)\.?\s+/i, '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
   // A searchable, sortable table. cols: { h, v: row => cell, s: row => sort value, r: right-aligned, c: class }
   // own: true on the first column when its cell brings its own buttons.
-  // pick: { set, key, change } adds checkboxes; Shift selects a run.
-  function table({ rows, cols, find, open, pick, none = 'Nothing matches your search.', empty, place = 'Search', sort }) {
-    let by = sort?.[0] ?? -1, dir = sort?.[1] ?? 1, all = rows, keep = () => true, hits = [], last = -1;
+  // pick: { set, key, change } adds checkboxes; Shift selects a run. memo: remembers the search and the order for the next table.
+  function table({ rows, cols, find, open, pick, none = 'Nothing matches your search.', empty, place = 'Search', sort, memo = {} }) {
+    let by = memo.by ?? sort?.[0] ?? -1, dir = memo.dir ?? sort?.[1] ?? 1, all = rows, keep = () => true, hits = [], last = -1;
     const tb = el('tbody'), note = el('p.mut.note'), q = el('input', { type: 'search', placeholder: place, 'aria-label': place }), box = el('label.search', { svg: 'search' }, q);
     const allBox = pick && el('input', { type: 'checkbox', 'aria-label': 'Select everyone shown', onchange: () => { hits.forEach(r => pick.set[allBox.checked ? 'add' : 'delete'](pick.key(r))); fill(); pick.change(); } });
     const tick = (i, on, shift) => { const [a, b] = shift && last >= 0 ? [Math.min(last, i), Math.max(last, i)] : [i, i]; for (let j = a; j <= b; j++) pick.set[on ? 'add' : 'delete'](pick.key(hits[j])); last = i; mark(); pick.change(); };
     const mark = () => { [...tb.children].forEach((tr, i) => { const on = pick.set.has(pick.key(hits[i])); tr.classList.toggle('on', on); tr.firstChild.firstChild.checked = on; }); const n = hits.filter(r => pick.set.has(pick.key(r))).length; allBox.checked = n > 0 && n === hits.length; allBox.indeterminate = n > 0 && n < hits.length; };
     const heads = cols.map((c, i) => el('th' + (c.r ? '.r' : '') + (c.c ? '.' + c.c : ''), { scope: 'col' }, c.s ? el('button', { type: 'button', onclick: () => { dir = by === i ? -dir : c.r ? -1 : 1; by = i; fill(); } }, c.h) : c.h));
     function fill() {
-      const k = q.value.trim().toLowerCase(); let hit = all.filter(r => keep(r) && find(r).toLowerCase().includes(k));
+      memo.q = q.value; if (by >= 0) { memo.by = by; memo.dir = dir; } const k = q.value.trim().toLowerCase(); let hit = all.filter(r => keep(r) && find(r).toLowerCase().includes(k));
       if (by >= 0) { const f = cols[by].s; hit = [...hit].sort((a, b) => { const x = f(a), y = f(b); return (x == null) - (y == null) || (typeof x === 'number' ? x - y : String(x).localeCompare(String(y), 'en', { numeric: true })) * dir; }); }
       hits = hit; last = -1;
       heads.forEach((h, i) => (cols[i].s ? h.setAttribute('aria-sort', i === by ? (dir > 0 ? 'ascending' : 'descending') : 'none') : 0));
@@ -94,7 +97,7 @@ const NT = (() => {
       tb.replaceChildren(...hit.slice(0, 300).map(r => el('tr' + (open || pick ? '.go' : ''), pick ? { onclick: e => { const i = hits.indexOf(r), box = e.target.closest('input'); if (e.shiftKey) getSelection().removeAllRanges(); tick(i, box ? box.checked : !pick.set.has(pick.key(r)), e.shiftKey); } } : open ? { onclick: e => e.target.closest('button,a,input') || open(r) } : {}, pick && el('td.tick', el('input', { type: 'checkbox', 'aria-label': 'Select ' + pick.key(r) })), cols.map((c, i) => { const x = c.v(r), k = (c.r ? '.r' : '') + (c.c ? '.' + c.c : ''); return i ? el('td' + k, { 'data-h': !/^(Name|Status|Email)?$/.test(c.h) && c.h }, x ?? '') : el('th' + k, { scope: 'row' }, open && !pick && !c.own ? el('button', { type: 'button', onclick: () => open(r) }, x) : x); }))));
       if (pick) mark();
     }
-    q.oninput = fill; fill();
+    q.value = memo.q || ''; q.oninput = fill; fill();
     return { search: box, set: r => { all = r; fill(); }, filter: f => { keep = f; fill(); }, shown: () => hits, redraw: fill, body: rows.length || !empty ? [el('div.scroll' + (pick ? '' : '.cards'), el('table', el('thead', el('tr', pick && el('th.tick', allBox), heads)), tb)), note] : [empty] };
   }
   const nothing = (svg, head, say, ...more) => el('div.empty', el('span.badge', { svg }), el('h2', head), el('p', say), ...more);
@@ -106,7 +109,8 @@ const NT = (() => {
     if (from === to || matchMedia('(prefers-reduced-motion:reduce)').matches || document.hidden) { n.textContent = to; return; }
     const t0 = performance.now(), go = t => { const p = Math.min(1, (t - t0) / 350); n.textContent = Math.round(from + (to - from) * (1 - (1 - p) ** 3)); if (p < 1) n.raf = requestAnimationFrame(go); }; n.raf = requestAnimationFrame(go);
   }
-  const when = (d, o) => new Date(d).toLocaleString('en-IN', o || { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  // Always the time in Surat, because a classroom computer can be set to the wrong part of the world.
+  const when = (d, o) => new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', ...(o || { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) });
 
   // Follows the phone or computer until someone chooses here. The classroom screen starts light, which reads best on a projector.
   const dark = matchMedia('(prefers-color-scheme: dark)'), own = () => (dark.matches && !root.classList.contains('screen') ? 'dark' : 'light');

@@ -20,6 +20,14 @@ const Enroll = (() => {
     return el('div.csvhow', seg, way);
   }
 
+  // Excel writes CSV files in more than one way, and sometimes the file is not a CSV at all, whatever its name says.
+  async function words(f) {
+    const b = new Uint8Array(await f.arrayBuffer()), is = (...x) => x.every((v, i) => b[i] === v), as = (how, strict) => new TextDecoder(how, { fatal: !!strict }).decode(b);
+    if (/\.xls[xmb]?$/i.test(f.name) || is(80, 75, 3, 4) || is(208, 207, 17, 224)) throw new Error('This is an Excel file. In Excel, choose Save As, pick CSV, then upload that file.');
+    if (is(37, 80, 68, 70)) throw new Error('This is a PDF. Upload the sheet as a CSV file, or pick the students from the college list.');
+    if (is(255, 254)) return as('utf-16le'); if (is(254, 255)) return as('utf-16be'); try { return as('utf-8', true); } catch { return as('windows-1252'); }
+  }
+
   async function open(c) {
     let how = 'csv', step = 1, got = null, drop = false; const picked = new Set(); let college = null;
     const box = el('div.enroll'), err = el('p.err', { role: 'alert' }), here = new Set(c.students.map(s => s.roll));
@@ -45,9 +53,8 @@ const Enroll = (() => {
       const area = el('div.drop', el('span.badge', { svg: 'down' }), el('p', el('b', 'Drop your class list here')), el('p.mut', 'Use the student sheet you get for this subject, saved as a CSV. Every roll number is checked against the college list before anything is added.'), btn, pick);
       const read = async f => {
         err.textContent = ''; if (!f) return;
-        if (/\.xlsx?$/i.test(f.name)) { err.textContent = 'This is an Excel file. In Excel, choose Save As, pick CSV, then upload that file.'; return; }
-        if (f.size > 900000) { err.textContent = 'This file is too large to be a class list.'; return; }
-        const free = NT.spin(btn); try { got = { ...(await api('/class-list/check', { body: { csv: await f.text() } })), file: f.name }; paint(); } catch (x) { err.textContent = x.message; } finally { free(); }
+        if (f.size > 900000 && !/\.xls/i.test(f.name)) { err.textContent = 'This file is too large to be a class list.'; return; }
+        const free = NT.spin(btn); try { got = { ...(await api('/class-list/check', { body: { csv: await words(f) } })), file: f.name }; paint(); } catch (x) { err.textContent = x.message; } finally { free(); }
       };
       pick.onchange = () => { read(pick.files[0]); pick.value = ''; };
       area.ondragover = e => { e.preventDefault(); area.classList.add('over'); }; area.ondragleave = () => area.classList.remove('over'); area.ondrop = e => { e.preventDefault(); area.classList.remove('over'); read(e.dataTransfer.files[0]); };

@@ -240,7 +240,7 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     await ok(pc('/sessions/' + one, undefined, 'DELETE', X)); assert.ok(await left() <= 2, 'after discarding'); const two = await begin(); await ok(go(`/sessions/${two}/end`, {})); assert.ok(await left() <= 2, 'after ending');
     await ok(go('/projector', { password: 'green mango 43' })); // this PC is known now, so strangers' guesses no longer matter
     // Nobody ended it: the PC is signed out together with the lecture.
-    const three = await begin(); await db.q("UPDATE sessions SET started_at = now() - interval '5 hours' WHERE id = $1", [three]); await require('../server').tidy(); assert.equal((await ok(pc('/me', undefined, 'GET', X))).user, null);
+    const three = await begin(); const old = m => db.q("UPDATE sessions SET started_at = now() - $2 * interval '1 minute', qr_closes_at = now() - ($2 - 10) * interval '1 minute' WHERE id = $1", [three, m]); await old(60); await require('../server').tidy(); assert.ok((await ok(pc('/me', undefined, 'GET', X))).user, 'marking by hand can go on for an hour'); await old(75); await require('../server').tidy(); assert.equal((await ok(pc('/me', undefined, 'GET', X))).user, null);
   });
   await t.test('someone with a passkey gets no email, unless that phone is gone', async () => {
     const b = browser(), email = mail(rolls[30]); codes.delete(email);
@@ -293,9 +293,52 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     assert.deepEqual(await ask('www.localhost:3999', '/s?c=1'), [301, 'http://localhost:3999/s?c=1']);
     for (const h of ['localhost:3999', 'other.example', '10.0.0.1:3000']) assert.deepEqual(await ask(h, '/health'), [200, undefined]);
   });
+  await t.test('asking again sends the same code, and a lost answer can be asked for again', async () => {
+    await db.q('DELETE FROM email_codes'); const b = browser('Windows NT'), email = 'two@iiitsurat.ac.in', a1 = await ok(b('/code', { email })), first = codes.get(email); assert.equal(a1.digits, 4);
+    const a2 = await ok(b('/code', { email, again: a1.request })); assert.equal(a2.request, a1.request); assert.equal(codes.get(email), first, 'whichever email arrives first works');
+    // Someone else asking for the same email gets a different request, and the first code still works only in the first page.
+    const thief = await ok(browser('Windows NT')('/code', { email })); assert.notEqual(thief.request, a1.request); assert.equal((await b('/code/verify', { request: a1.request, code: first })).status, 200);
+    if (codes.get(email) !== first) assert.equal((await browser('Windows NT')('/code/verify', { request: thief.request, code: first })).data.code, 'wrong');
+    assert.equal((await browser('Windows NT')('/code/verify', { request: a1.request, code: first })).status, 200, 'the same page may ask once more');
+    await db.q(`UPDATE email_codes SET expires_at = expires_at - interval '61 seconds' WHERE id = $1`, [a1.request]); assert.equal((await b('/code/verify', { request: a1.request, code: first })).data.code, 'expired');
+    const c = await ok(b('/code', { email, again: a1.request })); assert.notEqual(c.request, a1.request, 'a used code is never sent again');
+    assert.notEqual((await ok(b('/code', { email: 'one@iiitsurat.ac.in', again: c.request }))).request, c.request, 'nor to another email'); await db.q('DELETE FROM email_codes');
+  });
+  await t.test('someone guessing staff codes only makes them longer, and staff can still sign in', async () => {
+    const b = browser('Windows NT'), email = 'one@iiitsurat.ac.in', ask = async who => { const c = await ok(b('/code', { email: who })); return { ...c, code: codes.get(who) }; }, wrong = c => String((Number(c) + 1) % 10 ** c.length).padStart(c.length, '0');
+    const waiting = await ask(email); assert.equal(waiting.code.length, 4); // asked for just before the guessing
+    for (let i = 0; i < 12; i++) await db.q(`INSERT INTO email_codes (id, email, code_hash, tries, expires_at) VALUES ($1, 'two@iiitsurat.ac.in', 'x', 5, now())`, ['4guess' + i]);
+    assert.equal((await b('/code/verify', { request: waiting.request, code: waiting.code })).data.code, 'expired', 'no 4-digit code of staff opens anything now');
+    const c = await ask(email); assert.equal(c.digits, 8); assert.match(c.code, /^\d{8}$/); assert.equal((await b('/code/verify', { request: c.request, code: wrong(c.code) })).data.code, 'wrong'); assert.equal((await ok(b('/code/verify', { request: c.request, code: c.code }))).role, 'professor');
+    assert.equal((await ok(browser()('/code', { email: 'ui24ec001@iiitsurat.ac.in' }))).digits, 4, 'students keep 4 digits');
+    await db.q(`UPDATE email_codes SET sent_at = now() - interval '8 days'`); await require('../server').tidy(); assert.equal((await ask(email)).digits, 4, 'and a week later it is over'); await db.q('DELETE FROM email_codes');
+  });
+  await t.test('others cannot use up the codes of one email, and a class PC is asked to wait only after many wrong passwords', async () => {
+    process.env.PROXIES = '1'; const far = await new Promise(r => { const s = build().listen(0, '127.0.0.1', () => r(s)); }); process.env.PROXIES = '0';
+    const from = (ip, p, body) => fetch(`http://127.0.0.1:${far.address().port}/api${p}`, { method: 'POST', headers: { 'user-agent': 'Windows NT', origin: 'http://localhost:3999', 'content-type': 'application/json', 'x-forwarded-for': '1.2.3.4, ' + ip }, body: JSON.stringify(body) }).then(r => r.status), email = 'one@iiitsurat.ac.in';
+    const got = []; for (let i = 0; i < 14; i++) got.push(await from('9.9.9.9', '/code', { email })); assert.deepEqual([got.filter(x => x === 200).length, got.at(-1)], [10, 429]); assert.equal(await from('8.8.8.8', '/code', { email }), 200);
+    const pw = []; for (let i = 0; i < 32; i++) pw.push(await from('7.7.7.7', '/projector', { password: 'not this one ' + i })); assert.deepEqual([pw[0], pw.at(-1)], [400, 429]); assert.equal(await from('6.6.6.6', '/projector', { password: 'nor this' }), 400);
+    far.closeAllConnections(); far.close(); await db.q('DELETE FROM email_codes');
+  });
+  await t.test('a session nobody ended is closed when the next one starts', async () => {
+    const old = await start(); await db.q(`UPDATE sessions SET started_at = now() - interval '70 minutes', qr_closes_at = now() - interval '60 minutes' WHERE id = $1`, [old]);
+    const next = await start(); assert.notEqual(next, old); const x = await db.one('SELECT ended_at = qr_closes_at AS done FROM sessions WHERE id = $1', [old]); assert.ok(x.done);
+    await db.q(`UPDATE sessions SET qr_closes_at = now() - interval '5 minutes' WHERE id = $1`, [next]); assert.equal(await start(), next, 'one that only just closed is opened again'); await db.q('DELETE FROM sessions WHERE id = ANY($1)', [[old, next]]).catch(() => db.q('UPDATE sessions SET ended_at = now(), archived_at = now() WHERE id = ANY($1)', [[old, next]]));
+  });
+  await t.test('losing a database connection in the middle of a change stops only that change', async () => {
+    const e = await db.tx(async q => { const [{ pid }] = await q('SELECT pg_backend_pid() AS pid'); await db.q('SELECT pg_terminate_backend($1)', [pid]); await new Promise(r => setTimeout(r, 150)); return q('SELECT 1'); }).then(() => null, x => x); assert.ok(e instanceof Error);
+    for (let i = 0; i < 12; i++) await ok(prof('/me'));
+  });
+  await t.test('an unreadable request is refused without looking like a server problem', async () => {
+    const raw = (p, o = {}) => fetch(base.replace('/api', '') + p, o).then(r => r.status); assert.equal(await raw('/%c0'), 404); assert.equal(await raw('/api/classrooms/%c0'), 400);
+    assert.equal(await raw('/api/scan', { method: 'POST', headers: { origin: 'http://localhost:3999', 'content-type': 'application/json' }, body: '{' }), 400);
+    for (const [a, b] of [['/Projector', '/projector'], ['/projector/', '/projector'], ['/PROFESSOR', '/professor']]) { const r = await fetch(base.replace('/api', '') + a, { redirect: 'manual' }); assert.deepEqual([r.status, r.headers.get('location')], [302, b]); }
+  });
   await t.test('a database failure is an error message, not a crash', async () => {
     await db.q('ALTER TABLE logins RENAME TO x'); const r = await Promise.all(people.slice(0, 20).map(p => p.b('/scan', scan(live)))); await db.q('ALTER TABLE x RENAME TO logins');
     assert.ok(r.every(x => x.status === 503)); await ok(prof('/me'));
+    // Amazon restarts the server when /health fails, so a busy or missing database must not make it fail.
+    const root = base.replace('/api', ''); await db.q('ALTER TABLE logins RENAME TO x'); assert.equal((await fetch(root + '/health')).status, 200); await db.q('ALTER TABLE x RENAME TO logins'); assert.equal((await fetch(root + '/health/database')).status, 200);
   });
   server.closeAllConnections(); server.close(); await db.close();
 });

@@ -262,7 +262,7 @@
   const invite = (again, more) => el('div.panel.card', { style: 'margin-top:1rem' }, el('b', Install.title), el('p.mut', { style: 'margin:.3rem 0 .8rem' }, Install.why), el('div.acts', { style: 'margin:0;justify-content:flex-start;gap:1.2rem' }, el('button.btn', { onclick: async () => { if (await Install.now()) again(); } }, 'Install'), more));
   // Who is signed in, above the list. No sign out: it would let two friends share one phone in class.
   const self = () => el('div.self', el('p', el('b', me.name), el('span.mut', me.roll)), el('button.icon', { 'data-theme-switch': true, svg: document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon', 'aria-label': 'Switch theme' }));
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { if (cam) { stop(); tabs.dataset.back = 1; } } else if (tabs.dataset.back) { delete tabs.dataset.back; open('scan'); } });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { if (cam) { stop(); tabs.dataset.back = 1; } } else if (tabs.dataset.back) { delete tabs.dataset.back; open('scan'); } else if (page === 'classes' && !layer && known && Date.now() - knownAt > 10e3) classes(); }); // back in the app after a while: the numbers may have changed
   // Open the camera at once from what this phone remembers, and check the sign-in alongside.
   const keep = u => { me = u; NT.saved('nt-me', JSON.stringify(u)); };
   try { me = JSON.parse(NT.saved('nt-me')); } catch {}

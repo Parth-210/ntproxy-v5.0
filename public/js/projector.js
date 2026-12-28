@@ -5,26 +5,27 @@
   const own = /^#[0-9a-f-]{36}$/i.test(location.hash) ? location.hash.slice(1) : null;
   NT.useScreen(!own);
   let L = null, timer; // the lecture on screen, and the time until this PC signs itself out
-  const show = id => { clearInterval(timer); document.querySelectorAll('body>section').forEach(s => { s.hidden = s.id !== id; if (s.id === id) $('#boot')?.remove(); }); };
+  const show = id => { clearTimeout(timer); document.body.dataset.on = id; document.querySelectorAll('body>section').forEach(s => { s.hidden = s.id !== id; if (s.id === id) $('#boot')?.remove(); }); };
 
   /* Password */
   // The letters are hidden by styling, not by a password box, so this shared computer never offers to save a professor's password.
   const hide = (i, on) => { if (CSS.supports('-webkit-text-security', 'disc')) i.classList.toggle('dots', on); else i.type = on ? 'password' : 'text'; };
   const peek = on => { hide($('#code'), !on); $('#peek').setAttribute('aria-label', on ? 'Hide password' : 'Show password'); $('#peek').classList.toggle('on', on); };
-  function code(msg) { stop(); full(false); document.title = 'NTProxy Projector'; show('p-code'); desk(); $('#code').value = ''; peek(false); $('#code-err').textContent = msg || ''; $('#code').focus(); }
+  function code(msg) { stop(); full(false); document.title = 'NTProxy Projector'; show('p-code'); desk(); $('#rooms').replaceChildren(); // nothing of the last person stays
+    $('#code').value = ''; peek(false); $('#code-err').textContent = msg || ''; $('#code').focus(); }
   $('#code-form').onsubmit = async e => {
     e.preventDefault(); const free = NT.spin($('#code-form .wide'));
-    try { await api('/projector', { body: { password: $('#code').value } }); await choose(); }
+    try { await leaving; await api('/projector', { body: { password: $('#code').value } }); await choose(); }
     catch (x) { if (x.code === 'wait') return mail('', x.message); $('#code-err').textContent = x.message; $('#code').select(); } finally { free(); }
   };
   /* Or a code by email. It opens only this screen, the same as the password. */
   const mailbox = (...x) => { $('#p-mail main').replaceChildren(el('img.logo', { src: '/img/logo.svg', alt: '' }), ...x.flat()); show('p-mail'); $('#p-mail input').focus(); };
   function mail(value = '', msg = '') {
     const err = el('p.err', { role: 'alert', style: 'margin-top:.8rem' }, msg), box = el('input.field', { type: 'email', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'name@iiitsurat.ac.in', 'aria-label': 'College email', style: 'margin-top:1.75rem' }), b = el('button.btn.wide', 'Send code'); box.value = value;
-    const send = async email => ({ ...await api('/code', { body: { email }, timeout: 30000 }), at: Date.now() });
+    const send = async (email, again) => ({ ...await api('/code', { body: { email, again }, timeout: 30000 }), at: Date.now() });
     mailbox(el('h1', 'Projector login'), el('p.sub', 'Enter your college email to get a code'), el('form', { novalidate: true, onsubmit: async e => {
       e.preventDefault(); const free = NT.spin(b); err.textContent = '';
-      try { const c = await send(box.value); mailbox(CodeStep(c, { done: choose, send: () => send(c.email), back: () => mail(c.email) })); } catch (x) { err.textContent = x.message; } finally { free(); }
+      try { const c = await send(box.value); mailbox(CodeStep(c, { done: choose, send: c => send(c.email, c.request), back: () => mail(c.email) })); } catch (x) { err.textContent = x.message; } finally { free(); }
     } }, box, err, b), el('button.link', { type: 'button', onclick: () => code() }, 'Use the password instead'));
   }
   $('#by-mail').onclick = () => mail();
@@ -58,16 +59,21 @@
     const [{ user }, rooms] = await Promise.all([api('/me'), api('/classrooms')]);
     if (!user) return code();
     saved('nt-projector', '1'); // only that this computer is a projector, never who used it
-    try { sessionStorage.setItem('nt-in', '1'); } catch {}
-    $('#who').textContent = user.name;
-    starting = false;
-    $('#rooms').replaceChildren(...rooms.map((c, i) => el('button.room', { type: 'button', disabled: !c.students, onclick: e => begin(c, e.currentTarget), onfocus: e => pick(e.currentTarget), 'data-live': c.live ? '' : null },
+    inside('1'); $('#who').textContent = user.name; starting = false; used = told = Date.now(); show('p-choose'); offered(rooms); shownAt = performance.now();
+  }
+  let listed; function offered(rooms) {
+    listed = JSON.stringify(rooms); const was = $('#rooms .on')?.dataset.id;
+    $('#rooms').replaceChildren(...rooms.map((c, i) => el('button.room', { type: 'button', 'data-id': c.id, disabled: !c.students, onclick: e => begin(c, e.currentTarget), onfocus: e => pick(e.currentTarget), 'data-live': c.live ? '' : null },
       i < 9 ? el('kbd', String(i + 1)) : el('i'), el('span.what', el('b', c.name), el('span', c.last ? 'Last session ' + NT.when(c.last, { weekday: 'short', day: 'numeric', month: 'short' }) : 'No sessions yet')),
       c.live ? el('span.live', el('i.dot.on'), 'Running now') : el('span', c.students ? `${c.students} ${c.students === 1 ? 'student' : 'students'}` : 'No students yet'), el('span.go', { svg: 'right' }))));
     if (!rooms.length) $('#rooms').append(el('p.mut', 'No classrooms yet. Create one on your own computer or phone, then come back.'));
-    $('#room-keys').replaceChildren(); used = told = Date.now(); show('p-choose'); shownAt = performance.now();
-    const first = $('#rooms [data-live]') || ready()[0]; first?.focus(); first?.scrollIntoView({ block: 'nearest' });
+    $('#room-keys').replaceChildren(); const first = was && ready().find(b => b.dataset.id === was) || $('#rooms [data-live]') || ready()[0]; first?.focus(); first?.scrollIntoView({ block: 'nearest' });
   }
+  // It follows what happens elsewhere, such as a class made or renamed on the dashboard, or a session ended there.
+  setInterval(async () => {
+    const idle = () => $('#p-choose').hidden || starting || document.hidden; if (idle()) return;
+    try { const rooms = await api('/classrooms'); if (!idle() && JSON.stringify(rooms) !== listed) offered(rooms); } catch (x) { if (x.status === 401 && !$('#p-choose').hidden) leave('Please log in again.'); }
+  }, 8000);
   // One class is always chosen. The arrows move it, Enter starts it, and its number starts it straight away.
   let starting = false, shownAt = 0; const ready = () => [...document.querySelectorAll('#rooms .room:not(:disabled)')];
   function pick(b) {
@@ -87,8 +93,10 @@
     try { await open((await api(`/classrooms/${c.id}/start`, { method: 'POST' })).session); }
     catch (x) { if (x.status === 401) return leave('Please log in again.'); toast(x.message); free(); b.focus(); } finally { starting = false; }
   }
-  const out = () => api('/logout', { method: 'POST' }).catch(() => {});
-  const leave = async msg => { stop(); await out(); code(msg); };
+  // The login is back at once, also without internet. The server hears of it meanwhile, and the next login waits for that.
+  const inside = v => { try { return v === undefined ? sessionStorage.getItem('nt-in') : v ? sessionStorage.setItem('nt-in', v) : sessionStorage.removeItem('nt-in'); } catch { return null; } };
+  let leaving = null; const out = () => { inside(null); const p = leaving = api('/logout', { method: 'POST', timeout: 5000 }).catch(() => {}).then(() => { if (leaving === p) leaving = null; }); };
+  const leave = msg => { stop(); out(); code(msg); };
   $('#leave').onclick = () => leave();
 
   // Outside a class, 5 minutes without a key, a press or the mouse logs this computer out, and clears anything left typed.
@@ -109,7 +117,7 @@
     const s = await api('/sessions/' + id);
     if (s.ended_at) return own ? location.replace('/professor#lecture=' + id) : leave('This session has ended.');
     let waiting = []; try { const x = JSON.parse(saved(store(id))); if (Array.isArray(x)) waiting = x.filter(m => m?.id && m.roll && m.show); } catch {}
-    L = { ...s, codes: [], next: 0, closesAt: null, acked: 0, added: 0, offline: false, hold: 0 };
+    L = { ...s, codes: [], next: 0, clock: [], off: null, closesAt: null, acked: 0, added: 0, offline: false, hold: 0 };
     L.m = new Marking({ students: s.students, marks: s.marks, waiting, changed: draw });
     $('#l-class').textContent = s.class; titled(L); $('#end').textContent = own ? 'End session' : 'End session & log out'; grow = true; awake(true);
     document.title = `${s.class} attendance`; show('p-live'); $('#type').value = ''; $('#type').focus(); draw();
@@ -136,20 +144,23 @@
     if (l.dead) return;
     const began = l.acked, added = l.added; let wait = 1000;
     try {
-      const r = await api(`/sessions/${l.id}/live?from=${l.next}`, { timeout: 6000 });
+      const r = await api(`/sessions/${l.id}/live?from=${l.next}`, { timeout: l.offline ? 12000 : 6000 });
       if (l.dead) return;
       const now = performance.now();
       l.offline = false;
-      l.codes.push(...r.codes.map(c => ({ ...c, at: now + c.in })));
+      // The server's clock, seen from here. A slow answer makes it look late, and then every QR code would show late and be too
+      // old when it is scanned, so the quickest of the last few answers decides. It is also right again at once after a sleep.
+      const c0 = r.codes[0], at = r.now ?? (c0 && c0.n * STEP - c0.in); if (at) { l.clock.push(at - now); if (l.clock.length > 8) l.clock.shift(); l.off = Math.max(...l.clock); }
+      l.codes.push(...r.codes);
       if (l.codes.length) l.next = l.codes[l.codes.length - 1].n + 1;
       // The QR may stop early if someone closed it elsewhere, so this always replaces.
       if (added === l.added) l.closesAt = now + r.closes_in;
       if (r.ended && !l.m.queue.length) return finish(l);
       if (r.size !== l.students.length) { const s = await api('/sessions/' + l.id); l.students = s.students; l.m = Object.assign(new Marking({ students: s.students, marks: s.marks, waiting: l.m.queue, changed: draw }), { text: l.m.text, popup: l.m.popup, line: l.m.line, recent: l.m.recent, undoable: l.m.undoable }); }
       // A reply that set off before a save finished is already out of date.
-      if (began === l.acked) l.m.setServer(r.marks);
+      if (began === l.acked) { l.m.setServer(r.marks); if (r.name !== undefined && !l.naming) rename(l, r.name, r.class); }
       draw();
-    } catch (x) { if (l.dead) return; if (closed(x) && !l.ending) return gone(l); if (!closed(x)) { l.offline = true; wait = 2000; draw(); } }
+    } catch (x) { if (l.dead) return; if (closed(x) && !l.ending) return gone(l, x); if (!closed(x)) { l.offline = true; wait = 2000; draw(); } }
     later(l, poll, wait);
   }
   async function save(l) {
@@ -158,24 +169,27 @@
     try {
       const r = await api(`/sessions/${l.id}/marks`, { body: { marks: batch }, timeout: 8000 });
       l.acked++; l.offline = false; l.m.saved(batch, r.marks);
-    } catch (x) { if (closed(x)) { if (!l.ending) gone(l); return; } l.offline = true; again = 1500; draw(); }
+    } catch (x) { if (closed(x)) { if (!l.ending) gone(l, x); return; } l.offline = true; again = 1500; draw(); }
     finally { l.saving = false; }
     if (again) { l.waiting = true; later(l, () => { l.waiting = false; save(l); }, again); } else if (l.m.queue.length) save(l);
   }
   // The session is over for this screen. While it is being ended from here, that is expected, so only the end itself speaks.
   const closed = x => x.status === 404 || x.status === 401;
-  function gone(l) {
-    if (l.dead) return; if (l.sent) return finish(l); // ended from here, but the reply was lost const n = l.m.queue.length; stop(); if (own) return location.replace('/professor');
-    leave('This session was ended on another device.' + (n ? ` ${n} ${n === 1 ? 'mark was' : 'marks were'} not saved.` : ''));
+  function gone(l, x) {
+    if (l.dead) return; if (l.sent) return finish(l); // ended from here, but the reply was lost
+    const n = l.m.queue.length; stop(); if (own) return location.replace('/professor');
+    // Logged out from the dashboard, or by a new password. The session goes on, and marks not saved yet wait here for the next login.
+    if (x.status === 401) return leave('This computer was logged out. Log in to continue the session.');
+    saved(store(l.id), null); leave('This session was ended on another device.' + (n ? ` ${n} ${n === 1 ? 'mark was' : 'marks were'} not saved.` : ''));
   }
 
   /* QR: drawn here from codes sent ahead, so it keeps turning without a network */
-  let shown; const put = (n, k, v) => { if (n[k] !== v) n[k] = v; };
+  const STEP = 1500; let shown; const put = (n, k, v) => { if (n[k] !== v) n[k] = v; };
   function frame(l) {
     if (l.dead) return;
     const now = performance.now(), open = l.closesAt !== null && now < l.closesAt;
-    while (l.codes.length > 1 && l.codes[1].at <= now) l.codes.shift();
-    const c = l.codes[0], live = open && c && now < c.at + 1500 + 4500;
+    const there = now + l.off; while (l.codes.length > 1 && l.codes[1].n * STEP <= there) l.codes.shift();
+    const c = l.codes[0], live = open && c && there < c.n * STEP + STEP + 4500;
     if (live && shown !== c) paint(shown = c);
     put($('#qr-msg'), 'hidden', live || l.closesAt === null);
     if (!live && l.closesAt !== null) { put($('#qr-msg p'), 'textContent', open ? 'Reconnecting' : 'Scanning is closed'); put($('#qr-msg button'), 'hidden', open); put($('#qr-msg small'), 'hidden', open); }
@@ -394,12 +408,13 @@
   }
 
   /* The session's name, the same one the dashboard shows. Changing it opens beside the QR like every other question. */
+  const rename = (l, name, room = l.class) => { if (l.name === name && l.class === room) return; l.name = name; l.class = room; document.title = `${room} attendance`; titled(l); };
   const titled = l => $('#l-name').replaceChildren(el('span', l.name || 'Session ' + l.nth), el('i', { svg: 'edit' }));
   $('#l-name').onclick = async () => {
     const l = L, box = el('input.field', { autocomplete: 'off', spellcheck: 'false', maxlength: 80, value: l.name || '', 'aria-label': 'Session name', placeholder: 'Session ' + l.nth }), err = el('p.err', { role: 'alert' }), go = el('button.btn', 'Save');
     const form = el('form', { novalidate: true, onsubmit: async e => {
       e.preventDefault(); if (go.disabled) return; const v = box.value.trim(); if (v === (l.name || '')) return shut?.(); const free = NT.spin(go); err.textContent = ''; l.hold++;
-      try { await api('/sessions/' + l.id, { method: 'PATCH', body: { name: v } }); l.name = v || null; if (l.dead) return; titled(l); if (panel.contains(box)) shut?.(); toast('Saved', null, 1300); }
+      try { await api('/sessions/' + l.id, { method: 'PATCH', body: { name: v } }); l.acked++; l.name = v || null; if (l.dead) return; titled(l); if (panel.contains(box)) shut?.(); toast('Saved', null, 1300); }
       catch (x) { err.textContent = x.message; box.focus(); } finally { l.hold--; free(); }
     } }, box, err, el('div.acts', go, el('button.btn.soft', { type: 'button', onclick: () => shut() }, 'Cancel', el('kbd', 'Esc'))));
     // It doesn't end by itself with everyone marked while a name is being typed. When the time is up it still does.
@@ -445,7 +460,7 @@
       if (!user) return code();
       if (user.session) return await open(user.session).catch(x => { if (x.offline) throw x; return leave('This session has ended.'); });
       // Opened again, it asks for the password, so closing the window never leaves someone's classes open. A reload stays in.
-      let same = null; try { same = sessionStorage.getItem('nt-in'); } catch {} if (!same) return await leave();
+      if (!inside()) return leave();
       await choose();
     } catch (x) { if (x.offline) { code(x.message); setTimeout(() => location.reload(), 5000); } else if (own) location.replace('/'); else code(); }
   })();

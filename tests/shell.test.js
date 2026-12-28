@@ -3,7 +3,7 @@ const test = require('node:test'), assert = require('node:assert'), fs = require
 test('sw.js has a new number whenever a saved file changed', () => {
   const dir = path.join(__dirname, '../public'), sw = fs.readFileSync(path.join(dir, 'sw.js'), 'utf8'), name = /NAME = '([^']+)'/.exec(sw)[1], list = [...sw.match(/SHELL = \[([^\]]+)/)[1].matchAll(/'([^']+)'/g)].map(m => m[1]), h = crypto.createHash('sha256').update(name);
   for (const f of list) { const p = path.join(dir, path.extname(f) ? f : f + '.html'), b = fs.readFileSync(p); h.update(f).update(/\.(woff2|webp|png)$/.test(p) ? b : b.toString('utf8').replace(/\r\n/g, '\n')); }
-  const now = h.digest('hex').slice(0, 12); assert.equal(/shell: (\w+)/.exec(sw)[1], now, `a saved file changed: raise NAME in sw.js, then run this again and write shell: ${now}`);
+  const now = h.digest('hex').slice(0, 12); assert.equal(/SUM = '(\w+)'/.exec(sw)[1], now, `a saved file changed: raise NAME in sw.js, then run this again and write SUM = '${now}'`);
 });
 // Parth's rule: students and professors never read "admin", and nothing is put in its place. The code may still use the word.
 test('students and professors never read the word admin', () => {

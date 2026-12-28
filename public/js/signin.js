@@ -11,7 +11,7 @@
   // The code screen comes back if the phone closes this page while someone reads their email.
   const KEEP = 'nt-code', keep = v => { try { return v === undefined ? JSON.parse(sessionStorage.getItem(KEEP)) : v ? sessionStorage.setItem(KEEP, JSON.stringify(v)) : sessionStorage.removeItem(KEEP); } catch { return null; } };
   const sent = () => { const c = keep(); return c && Date.now() - c.at < 600e3 ? c : null; };
-  async function send(email, lost) { const r = await api('/code', { body: { email, lost, ...(Passkey.works() ? {} : { passkey: false }) }, timeout: 30000 }); if (!r.request) return r; const c = { ...r, lost, at: Date.now() }; keep(c); return c; }
+  async function send(email, lost, again) { const r = await api('/code', { body: { email, lost, again, ...(Passkey.works() ? {} : { passkey: false }) }, timeout: 30000 }); if (!r.request) return r; const c = { ...r, lost, at: Date.now() }; keep(c); return c; }
 
   function email(value = '', note = '') {
     const e = err(note), input = el('input', { type: 'email', autocomplete: 'email', autocapitalize: 'off', spellcheck: 'false', placeholder: phone ? 'yourroll@iiitsurat.ac.in' : 'name@iiitsurat.ac.in', 'aria-label': 'College email', required: true }), go = el('button.go', { 'aria-label': 'Continue', svg: 'right' });
@@ -23,7 +23,7 @@
     }); } }, el('div.pill.panel', input, go)), !phone && el('p', { style: 'margin-top:1.1rem;font-weight:500' }, 'For professors'), e, !phone && el('a.btn.soft', { href: '/projector', style: 'margin-top:2.5rem' }, 'Projector login'));
   }
   function code(c) {
-    put(logo(64), CodeStep(c, { send: () => send(c.email, c.lost), back: () => email(c.email), async done(r) {
+    put(logo(64), CodeStep(c, { send: c => send(c.email, c.lost, c.request), back: () => email(c.email), async done(r) {
       keep(null);
       if (r.role !== 'student') location.replace(HOME[r.role]); else if (r.next === 'register') setup(); else if (c.lost) await request(); else returning(c.email);
     } }));

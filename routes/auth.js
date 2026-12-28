@@ -1,8 +1,8 @@
-const { randomInt, randomBytes, randomUUID } = require('crypto');
+const { randomBytes, randomUUID } = require('crypto');
 const wa = require('@simplewebauthn/server');
 const { q, one, tx } = require('../lib/db');
 const { h, fail, limiter } = require('../lib/http');
-const { signIn, signOut, stay, load, need, seal, unseal, cookies, setCookie, sha, projectorKey, wantsProjector } = require('../lib/auth');
+const { signIn, signOut, stay, load, need, seal, unseal, cookies, setCookie, sha, codeFor, projectorKey, wantsProjector } = require('../lib/auth');
 const { sendCode } = require('../lib/mail');
 const device = require('../lib/device');
 const { recordScan } = require('./scan');
@@ -14,6 +14,15 @@ const lost = 'This sign-in expired. Please try again.';
 // The whole college can share one campus address, so people on the list are never held up by
 // guesses at other emails. Each email also has its own limit below. Staff skip the student one.
 const unlisted = limiter(400, 10 * 60e3), students = limiter(3000, 10 * 60e3);
+// Each email can get 10 codes an hour from one address and 30 altogether, so someone else asking can't easily use them up.
+const mine = limiter(10, 60 * 60e3), theirs = limiter(30, 60 * 60e3), goneSoon = limiter(60, 60 * 60e3);
+// Someone guessing 4-digit codes gets longer ones to guess, and nobody is ever locked out: after many wrong tries in a week the
+// emailed code has 8 digits. Everyone's tries count together, because someone guessing would go through the whole list.
+const digitsFor = async (email, role) => {
+  const n = await one(`SELECT coalesce(sum(c.tries) FILTER (WHERE c.email = $1), 0)::int AS own, coalesce(sum(c.tries), 0)::int AS everyone FROM email_codes c
+    WHERE c.tries > 0 AND EXISTS (SELECT 1 FROM students s WHERE s.email = c.email) = $2`, [email, role === 'student']);
+  return n.own >= 20 || n.everyone >= (role === 'student' ? 400 : 60) ? 8 : 4;
+};
 
 r.post('/code', h(async (req, res) => {
   const email = String(req.body.email || '').trim().toLowerCase();
@@ -26,22 +35,24 @@ r.post('/code', h(async (req, res) => {
   if (who.role === 'student') {
     phoneOnly(req);
     if (req.body.passkey === false) fail(400, "This browser can't keep a passkey.", 'browser'); // before a code is spent on it
-    // With a passkey there is no email step, unless they say that phone is gone.
-    if (req.body.lost !== true && await hasPasskey(who.id)) return { next: 'passkey', email };
+    // With a passkey there is no email step, unless they say that phone is gone. That is rare, so it has its own small limit:
+    // one script asking for all students must not use up the day's emails.
+    if (await hasPasskey(who.id)) { if (req.body.lost !== true) return { next: 'passkey', email }; if (goneSoon.blocked('all')) fail(429, busy); goneSoon.hit('all'); }
   }
-  const recent = await one(`SELECT count(*)::int AS hour, count(*) FILTER (WHERE sent_at > now() - interval '30 seconds')::int AS just FROM email_codes WHERE email = $1 AND sent_at > now() - interval '1 hour'`, [email]);
-  if (recent.just) fail(429, 'A code was just sent. Wait 30 seconds before asking for another.', 'wait');
-  if (recent.hour >= 10) fail(429, 'Too many codes for this email. Try again in an hour.');
+  const here = req.ip + ' ' + email; if (mine.blocked(here) || theirs.blocked(email)) fail(429, 'Too many codes for this email. Try again in an hour.');
   if (who.role === 'student') { if (students.blocked(req.ip)) fail(429, busy); students.hit(req.ip); }
-  const id = randomBytes(18).toString('base64url'), code = String(randomInt(0, 1e4)).padStart(4, '0');
-  await q(`INSERT INTO email_codes (id, email, code_hash, expires_at) VALUES ($1,$2,$3, now() + interval '10 minutes')`, [id, email, sha(id + code)]);
+  const digits = await digitsFor(email, who.role), old = await one('SELECT id, code_hash FROM email_codes WHERE id = $1 AND email = $2 AND expires_at > now() AND tries < 5', [String(req.body.again || ''), email]);
+  const same = old && Number(old.id[0]) === digits && sha(old.id + codeFor(old.id)) === old.code_hash, id = same ? old.id : digits + randomBytes(18).toString('base64url'), code = codeFor(id);
+  if (same) await q(`UPDATE email_codes SET sent_at = now(), expires_at = now() + interval '10 minutes' WHERE id = $1`, [id]);
+  else await q(`INSERT INTO email_codes (id, email, code_hash, expires_at) VALUES ($1,$2,$3, now() + interval '10 minutes')`, [id, email, sha(id + code)]);
+  mine.hit(here); theirs.hit(email);
   try { await sendCode(email, code); }
   catch (e) {
-    console.error('Code email failed:', e.message);
-    await q('DELETE FROM email_codes WHERE id = $1', [id]);
+    console.error('Code email failed:', e.message); mine.back(here); theirs.back(email);
+    if (!same) await q('DELETE FROM email_codes WHERE id = $1', [id]);
     fail(502, e.busy ? 'Many people are signing in right now. Try again in a minute.' : "The email couldn't be sent. Please try again.", 'mail');
   }
-  return { request: id, email };
+  return { request: id, email, digits };
 }));
 const hasPasskey = async student => !!await one('SELECT id FROM passkeys WHERE student_id = $1', [student]);
 const find = async email => {
@@ -55,8 +66,10 @@ r.post('/code/verify', h(async (req, res) => {
   const c = await one('UPDATE email_codes SET tries = tries + 1 WHERE id = $1 AND expires_at > now() AND tries < 5 RETURNING email, code_hash, tries', [id]);
   if (!c) fail(400, 'This code has expired. Ask for a new one.', 'expired');
   if (sha(id + code) !== c.code_hash) fail(400, c.tries < 5 ? `That code isn't right. ${5 - c.tries} ${c.tries === 4 ? 'try' : 'tries'} left.` : 'Too many wrong tries. Ask for a new code.', c.tries < 5 ? 'wrong' : 'expired');
-  if (!await one('DELETE FROM email_codes WHERE id = $1 RETURNING id', [id])) fail(400, 'This code was already used.', 'expired');
   const who = await find(c.email) || fail(403, 'This account is no longer active.');
+  if (id[0] !== '8' && await digitsFor(c.email, who.role) === 8) fail(400, 'This code has expired. Ask for a new one.', 'expired');
+  // It works for one more minute, only in the page that asked for it, in case this answer gets lost on the way.
+  await q(`UPDATE email_codes SET tries = tries - 1, expires_at = LEAST(expires_at, now() + interval '1 minute') WHERE id = $1`, [id]);
   // On a classroom PC the code opens only the classroom screen, never the professor's own pages.
   if (wantsProjector(req)) {
     if (who.role !== 'professor') fail(403, 'Only professors can sign in on this screen.');
@@ -144,13 +157,13 @@ r.post('/passkey/reset', need('setup'), h(async req => {
 /* Projector password */
 // A PC that has signed in before keeps its own count, so wrong guesses made elsewhere on
 // campus can never lock it out. A new PC can always use an email code instead.
-const perPc = limiter(8, 10 * 60e3), strangers = limiter(30, 60 * 60e3), known = req => unseal('pc', cookies(req).nt_known);
+const perPc = limiter(8, 10 * 60e3), strangers = limiter(30, 60 * 60e3), anywhere = limiter(600, 60 * 60e3), known = req => unseal('pc', cookies(req).nt_known);
 const trust = (req, res) => setCookie(res, 'nt_known', seal('pc', { id: known(req)?.id || randomUUID(), until: Date.now() + 365 * 86400e3 }), 365 * 86400e3);
 r.post('/projector', h(async (req, res) => {
   const pc = known(req), gate = pc ? perPc : strangers, key = pc ? pc.id : req.ip;
-  if (gate.blocked(key)) fail(429, 'Too many wrong passwords here. Use an email code instead.', 'wait');
+  if (gate.blocked(key) || !pc && anywhere.blocked('all')) fail(429, 'Too many wrong passwords here. Use an email code instead.', 'wait');
   const p = await one('SELECT id, name FROM professors WHERE projector_key = $1 AND active', [projectorKey(req.body.password)]);
-  if (!p) { gate.hit(key); fail(400, "That password isn't right. You can set a new one on your NTProxy page.", 'wrong'); }
+  if (!p) { gate.hit(key); if (!pc) anywhere.hit('all'); console.warn(`Wrong projector password from ${req.ip}, ${pc ? 'a known' : 'a new'} computer`); fail(400, "That password isn't right. You can set a new one on your NTProxy page.", 'wrong'); }
   gate.clear(key); trust(req, res);
   await signIn(res, 'professor', p.id, 'projector');
   return { name: p.name };

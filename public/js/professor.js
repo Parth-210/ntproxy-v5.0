@@ -1,6 +1,8 @@
 (() => {
-  const { api, el, icon, $, ask, toast, when, spin } = NT, main = $('#main'), go = h => { location.hash = h; };
-  let rooms = [], view = 'sessions', show = 'all', want = null, at = null, here = null, min = 75, me = {}, watch, known; // known: the projector password has been asked for once
+  const { el, icon, $, ask, toast, when, spin } = NT, main = $('#main'), go = h => { location.hash = h; };
+  // Signed out in another tab, or after months without use: the login page, not an error on every button.
+  const api = (...x) => NT.api(...x).catch(e => { if (e.status === 401) location.replace('/'); throw e; });
+  let memo = {}, rooms = [], view = 'sessions', show = 'all', want = null, at = null, here = null, min = 75, me = {}, watch, known; // known: the projector password has been asked for once
   const { pct } = NT, err = () => el('p.err', { role: 'alert', style: 'margin-top:.9rem' });
   const day = d => when(d, { weekday: 'short', day: 'numeric', month: 'short' }), time = d => when(d, { hour: 'numeric', minute: '2-digit' }), date = d => when(d, { day: 'numeric', month: 'short' });
   const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`, below = (a, b) => 100 * a < min * b;
@@ -16,6 +18,10 @@
 
   // A name with a pencil. Enter or clicking away saves, Esc keeps the old name. hint: what an empty name becomes.
   const editing = () => !!main.querySelector('.nm input');
+  // What a page checks again while it is open, and at once when someone comes back to it. It never redraws under someone's hands.
+  let check = null; const follow = (ms, fn) => { clearInterval(watch); check = fn; watch = fn && setInterval(() => { if (!document.hidden) fn(); }, ms); };
+  const busy = () => editing() || !!document.querySelector('dialog[open]') || !!document.activeElement?.matches('#main input,#main select');
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) check?.(); });
   function named(label, text, was, save, hint) {
     const box = el('span.nm', text, el('button.pen', { type: 'button', 'aria-label': label, title: label, onclick: () => {
       const old = [...box.childNodes], i = el('input', { maxlength: 80, value: was || '', placeholder: hint, 'aria-label': label, autocomplete: 'off' }); let over;
@@ -43,7 +49,7 @@
     const hash = location.hash, [, what, id] = /^#(class|lecture)=([\w-]+)$/.exec(hash) || [];
     const moved = at !== hash, ready = moved ? NT.loading(main) : () => {}, keep = scrollY; at = hash;
     if (moved) { view = want?.view || 'sessions'; show = want?.show || 'all'; } want = null;
-    shutDrawer(); clearInterval(watch);
+    shutDrawer(); follow(0, null); if (moved) memo = { sessions: {}, students: {}, marks: {} };
     try {
       const list = side();
       if (what === 'class') { here = id; nav(); await Promise.all([list, room(id, hash)]); }
@@ -51,17 +57,17 @@
       else { here = null; nav(); await Promise.all([list, home(hash)]); }
       if (location.hash !== hash) return;
       nav(); if (moved) { scrollTo(0, 0); main.classList.remove('fresh'); void main.offsetWidth; main.classList.add('fresh'); } else scrollTo(0, keep);
-    } catch (x) { if (x.status === 401) return location.replace('/'); if (location.hash === hash) main.replaceChildren(NT.nothing('x', x.status === 404 ? 'This page is gone' : 'This page did not load', x.message, el('button.btn', { onclick: () => { at = null; route(); } }, 'Try again'))); }
+    } catch (x) { if (x.status === 401) return location.replace('/'); if (location.hash === hash) main.replaceChildren(NT.nothing('x', x.status === 404 ? 'This page is gone' : 'This page did not load', x.message, x.status === 404 ? el('button.btn', { onclick: () => go('') }, 'Home') : el('button.btn', { onclick: () => { at = null; route(); } }, 'Try again'))); }
     finally { ready(); }
   }
-  const again = () => { want = { view, show }; at = null; route(); };
-  const first = () => { document.title = 'NTProxy'; main.replaceChildren(NT.nothing('people', 'Create your first class', 'Give it a name and add your students. Your sessions and downloads will appear here.', el('button.btn', { onclick: () => create() }, 'New class'))); };
+  const first = put => { document.title = 'NTProxy'; main.replaceChildren(NT.nothing('people', put > 0 ? 'Create a class' : 'Create your first class', 'Give it a name and add your students. Your sessions and downloads will appear here.', el('button.btn', { onclick: () => create() }, 'New class'), put > 0 && el('div.under', el('button', { type: 'button', onclick: archive }, { svg: 'box' }, 'Archived classes')))); };
 
   /* Home: everything in numbers, each class with its download, the latest sessions and who comes least */
   async function home(hash) {
     const o = await api('/overview'); if (location.hash !== hash) return; document.title = 'NTProxy'; min = o.min;
     if (unseen()) { if (o.classes.some(c => c.sessions)) NT.saved('nt-tour', 'done'); else if (!shown) { shown = true; await Promise.race([guide(Number(NT.saved('nt-tour'))).catch(() => {}), new Promise(r => setTimeout(r, 1200))]); if (location.hash !== hash) return; } }
-    if (!o.classes.length) return first();
+    const was = JSON.stringify(o); follow(o.sessions.some(s => !s.ended_at) ? 5000 : 20000, async () => { try { const n = JSON.stringify(await api('/overview')); if (location.hash === hash && n !== was && !busy()) route(); } catch {} });
+    if (!o.classes.length) return first(o.archived);
     const sum = k => o.classes.reduce((n, c) => n + c[k], 0), num = (n, t) => el('div', el('b.num', n), el('span', t)), on = c => o.sessions.find(s => !s.ended_at && s.classroom === c.id), several = o.classes.length > 1;
     // One card for each class: how it is going, its last sessions as bars, and its download.
     const card = c => {
@@ -74,21 +80,21 @@
           : el('footer', c.students ? el('a.btn.soft', { href: open }, 'Open class') : el('button.btn', { type: 'button', onclick: () => add({ ...c, students: [] }) }, 'Add students')));
     };
     const row = (href, a, b, end, click) => el('a.li', { href, onclick: click }, el('span', el('b', a), el('small', b)), end, { svg: 'right' });
-    const near = d => { const k = x => new Date(x).toDateString(), n = new Date(); if (k(d) === k(n)) return 'Today'; n.setDate(n.getDate() - 1); return k(d) === k(n) ? 'Yesterday' : day(d); };
+    const near = d => { const k = x => when(x, { dateStyle: 'short' }), n = Date.now(); return k(d) === k(n) ? 'Today' : k(d) === k(n - 864e5) ? 'Yesterday' : day(d); };
     main.replaceChildren(el('div.title', el('div', el('h1', 'Welcome, ' + me.name), el('p.mut', when(Date.now(), { weekday: 'long', day: 'numeric', month: 'long' })))),
       // With one class, its card already says all of this.
       several ? el('div.nums', num(pct(sum('present'), sum('held')) || '–', 'Average attendance'), num(o.students, `Student${o.students === 1 ? '' : 's'} in ${o.classes.length} classes`), num(sum('sessions'), sum('sessions') === 1 ? 'Session held' : 'Sessions held'), num(o.low, `Below ${min}%`)) : '',
       el('h2.sec', several ? 'Your classes' : 'Your class'), el('div.cls' + (several ? '' : '.one'), o.classes.map(card)),
       o.sessions.length ? el('div.duo' + (o.lowest.length ? '' : '.one'), el('section', el('h2.sec', 'Latest sessions'), o.sessions.map(s => { const t = `${near(s.started_at)}, ${time(s.started_at)}`; return row('#lecture=' + s.id, several ? s.class : nameOf(s), s.ended_at ? (several ? `${nameOf(s)}, ${t}` : t) : [dot(), ' Running now'], el('em', `${s.present} of ${s.total}`)); })),
         o.lowest.length > 0 && el('section', el('h2.sec', 'Lowest attendance'), o.lowest.map(p => row('#class=' + p.classroom, p.name, several ? `${p.roll}, ${o.classes.find(c => c.id === p.classroom).name}` : p.roll, el('em.low', exact(p.present, p.held)), () => { want = { view: 'students', show: 'low' }; })))) : '');
-    const was = JSON.stringify(o); watch = setInterval(async () => { if (document.hidden) return; try { const n = JSON.stringify(await api('/overview')); if (location.hash === hash && n !== was) route(); } catch {} }, o.sessions.some(s => !s.ended_at) ? 5000 : 20000);
+    if (o.archived) main.append(el('div.under', el('button', { type: 'button', onclick: archive }, { svg: 'box' }, 'Archived classes')));
   }
 
   /* One class: its sessions, and its students with their passkeys */
   // A session that counts for nobody says so wherever it is listed.
   const tag = s => (s.counted || !s.ended_at ? '' : el('span.chip', s.archived ? 'Archived' : 'Not counted'));
   async function room(id, hash) {
-    const [c] = await Promise.all([api('/classrooms/' + id), known]); if (location.hash !== hash) return; min = c.min;
+    const [c] = await Promise.all([api('/classrooms/' + id), known]); if (location.hash !== hash) return; min = c.min; const say = x => JSON.stringify(x, (k, v) => (k === 'passkey_used' ? undefined : v)), was = say(c);
     const live = c.sessions.find(s => !s.ended_at), counted = c.sessions.filter(s => s.counted), sum = k => c.students.reduce((n, s) => n + s[k], 0); let table;
     c.sessions.forEach((s, i) => { s.nth = c.sessions.length - i; }); document.title = c.name + ' · NTProxy';
     const bar = el('div.bar'), body = el('div'), foot = el('div.under');
@@ -101,7 +107,7 @@
       foot.replaceChildren(...[view === 'students' && c.students.length > 0 && el('button', { onclick: () => removeMany(c) }, { svg: 'minus' }, 'Remove students'), el('button', { onclick: () => putAway(c) }, { svg: c.sessions.length ? 'box' : 'x' }, c.sessions.length ? 'Archive this class' : 'Delete this class')].filter(Boolean));
       if (view === 'students') return students();
       if (!c.sessions.length) return body.replaceChildren(howTo(c));
-      table = NT.table({ rows: c.sessions, find: s => nameOf(s), open: s => go('lecture=' + s.id), cols: [
+      table = NT.table({ memo: memo.sessions, rows: c.sessions, find: s => nameOf(s), open: s => go('lecture=' + s.id), cols: [
         { h: 'Session', own: true, s: s => +new Date(s.started_at), v: s => { const b = el('button', { type: 'button', onclick: () => go('lecture=' + s.id) }, s.ended_at ? nameOf(s) : [dot(), ' ' + (s.name || 'Running now')]); return s.ended_at ? [nameSession(s, b, () => table?.redraw()), tag(s)] : b; } },
         { h: 'Date', v: s => day(s.started_at), s: s => +new Date(s.started_at) }, { h: 'Started', v: s => time(s.started_at) }, { h: 'Present', v: s => s.present, s: s => s.present, r: 1 }, { h: 'Absent', v: s => s.total - s.present, s: s => s.total - s.present, r: 1 },
         { h: 'Attendance', c: 'far', v: s => (s.counted || !s.ended_at ? meter(s.present, s.total) : ''), s: s => (s.counted ? s.present / (s.total || 1) : null) },
@@ -113,7 +119,7 @@
     function students() {
       if (!c.students.length) return body.replaceChildren(NT.nothing('people', 'No students yet', 'Upload your class list, or pick students from the college list.', el('button.btn', { onclick: () => add(c) }, 'Add students')));
       const is = { all: () => true, low: s => below(s.present, s.held), none: s => !s.joined };
-      const t = NT.table({ rows: c.students, place: 'Name or roll number', none: 'No students here.', find: s => s.roll + ' ' + s.name, open: s => student(c, s), cols: [
+      const t = NT.table({ memo: memo.students, rows: c.students, place: 'Name or roll number', none: 'No students here.', find: s => s.roll + ' ' + s.name, open: s => student(c, s), cols: [
         { h: 'Roll number', v: s => s.roll, s: s => s.roll }, { h: 'Name', v: s => s.name, s: s => s.name }, { h: 'Present', v: s => (s.held ? `${s.present} of ${s.held}` : ''), s: s => s.present, c: 'mid' },
         { h: 'Attendance', v: s => meter(s.present, s.held, exact), s: s => (s.held ? s.present / s.held : null) },
         { h: 'Passkey', s: s => (s.joined ? +new Date(s.passkey_at) : null), v: s => (s.joined ? el('span.key', { svg: 'key' }, 'Set up ' + date(s.passkey_at)) : el('span.mut', 'Not set up')) },
@@ -122,7 +128,9 @@
       filters(); bar.append(slot, t.search, el('button.btn.soft', { onclick: () => add(c) }, { svg: 'plus' }, 'Add')); body.replaceChildren(...t.body);
     }
     paint();
-    if (live) watch = setInterval(async () => { if (document.hidden) return; try { const r = await api(`/sessions/${live.id}/live?from=9e15`); if (location.hash !== hash || editing()) return; if (r.ended) return again(); const n = r.marks.filter(m => m[1]).length; if (n !== live.present || r.size !== live.total) { live.present = n; live.total = r.size; table?.redraw(); } } catch {} }, 3000);
+    const anew = async () => { try { const n = say(await api('/classrooms/' + id)); if (location.hash === hash && n !== was && !busy()) route(); } catch (x) { if (x.status === 404 && location.hash === hash && !busy()) route(); } };
+    if (live) follow(3000, async () => { try { const r = await api(`/sessions/${live.id}/live?from=9e15`); if (location.hash !== hash || editing()) return; if (r.ended) return busy() || route(); const n = r.marks.filter(m => m[1]).length; if (n !== live.present || r.size !== live.total) { live.present = n; live.total = r.size; table?.redraw(); } } catch (x) { if (x.status === 404) anew(); } });
+    else follow(12000, anew); // a session started in the classroom, a new passkey, or a change made in another tab
   }
   // This may be the professor's own device, so the QR never opens here without asking.
   const askScreen = (yes, run) => ask('Heads up!', el('div', el('p.headsup', { svg: 'screen' }, el('span', el('b', 'The QR code opens on this screen.'), ' So this screen should be the one on the projector.')), el('p.mut', `Is the class looking at another computer? Go back, and open ${location.host}/projector on that one.`)), [{ text: 'Go back', kind: 'soft' }, { text: yes, run }]);
@@ -146,9 +154,9 @@
   async function lecture(id, hash) {
     const s = await api('/sessions/' + id); if (location.hash !== hash) return; const live = !s.ended_at;
     here = s.classroom; const title = live ? s.name || 'Running now' : nameOf(s); document.title = `${title} · ${s.class}`;
-    const got = new Map(s.marks.map(([r, p, by]) => [r, { p, by }])), BY = { s: 'Scan', p: 'You', a: 'Changed' }, is = x => !!got.get(x.roll)?.p; let only = 'all', saves = 0, waiting = 0, was = '';
+    const got = new Map(s.marks.map(([r, p, by]) => [r, { p, by }])), BY = { s: 'Scan', p: 'You', a: 'Changed' }, is = x => !!got.get(x.roll)?.p; let only = memo.marks.only || 'all', saves = 0, waiting = 0, was = '';
     const note = el('div'), bar = el('div.bar'), slot = el('span.slot');
-    const take = marks => { got.clear(); marks.forEach(([r, p, by]) => got.set(r, { p, by })); };
+    const now = () => JSON.stringify([s.marks, s.counts, s.name]), take = marks => { s.marks = marks; got.clear(); marks.forEach(([r, p, by]) => got.set(r, { p, by })); };
     // Shown at once, then saved. If it can't be saved, it goes back to what it was.
     const set = async (x, present, undo) => {
       const old = got.get(x.roll); got.set(x.roll, { p: present, by: 'p' }); saves++; waiting++; fill();
@@ -157,11 +165,11 @@
       saves++; fill();
     };
     const pa = (x, on) => el('button' + (on ? '.p' : '.a'), { type: 'button', 'data-k': x.roll + on, title: on ? 'Present' : 'Absent', 'aria-label': `${x.name}: ${on ? 'present' : 'absent'}`, 'aria-pressed': String(is(x) === on), onclick: () => { if (is(x) !== on) set(x, on); } }, on ? 'P' : 'A');
-    const t = NT.table({ rows: s.students, place: 'Name or roll number', none: 'No students here.', find: x => x.roll + ' ' + x.name, cols: [{ h: 'Roll number', v: x => x.roll, s: x => x.roll }, { h: 'Name', v: x => x.name, s: x => x.name }, { h: 'Marked by', v: x => el('span.mut', BY[got.get(x.roll)?.by] || ''), s: x => BY[got.get(x.roll)?.by] || null },
+    const t = NT.table({ memo: memo.marks, rows: s.students, place: 'Name or roll number', none: 'No students here.', find: x => x.roll + ' ' + x.name, cols: [{ h: 'Roll number', v: x => x.roll, s: x => x.roll }, { h: 'Name', v: x => x.name, s: x => x.name }, { h: 'Marked by', v: x => el('span.mut', BY[got.get(x.roll)?.by] || ''), s: x => BY[got.get(x.roll)?.by] || null },
       { h: 'Present or absent', r: 1, s: x => (is(x) ? 1 : 0), v: x => el('span.pa', { role: 'group' }, pa(x, true), pa(x, false)) }] });
     function fill() {
       const n = s.students.filter(is).length, all = s.students.length, focus = main.contains(document.activeElement) && document.activeElement.dataset.k;
-      slot.replaceChildren(group('Show', [['all', `All ${all}`], ['in', `Present ${n}`], ['out', `Absent ${all - n}`]], only, v => { only = v; fill(); })); t.filter(x => only === 'all' || is(x) === (only === 'in'));
+      slot.replaceChildren(group('Show', [['all', `All ${all}`], ['in', `Present ${n}`], ['out', `Absent ${all - n}`]], only, v => { only = memo.marks.only = v; fill(); })); t.filter(x => only === 'all' || is(x) === (only === 'in'));
       if (focus) main.querySelector(`[data-k="${CSS.escape(focus)}"]`)?.focus();
       // It counts if anyone was present, unless someone decided otherwise.
       const counts = s.counts ?? n > 0, d = s.decided, say = (head, text, btn) => el('div.livebar.ask', el('i', { svg: 'box' }), el('div', el('b', head), el('p', text)), el('span.grow'), el('button.btn', { onclick: e => turn(true, e.currentTarget) }, btn)); away.hidden = live || !counts;
@@ -175,7 +183,8 @@
     el('div.under', el('button', { onclick: () => history(id) }, { svg: 'clock' }, 'See every change'), away));
     fill();
     // While it runs, this follows the classroom screen.
-    if (live) watch = setInterval(async () => { if (document.hidden || waiting) return; const k = saves; try { const r = await api(`/sessions/${id}/live?from=9e15`); if (location.hash !== hash) return; if (r.ended) { at = null; return route(); } if (r.size !== s.students.length) { s.students = (await api('/sessions/' + id)).students; t.set(s.students); } const next = JSON.stringify(r.marks); if (k !== saves || waiting || next === was) return; was = next; take(r.marks); fill(); } catch {} }, 2000);
+    if (live) follow(2000, async () => { if (waiting) return; const k = saves; try { const r = await api(`/sessions/${id}/live?from=9e15`); if (location.hash !== hash) return; if (r.ended) { at = null; return route(); } if (r.size !== s.students.length) { s.students = (await api('/sessions/' + id)).students; t.set(s.students); } const next = JSON.stringify(r.marks); if (k !== saves || waiting || next === was) return; was = next; take(r.marks); fill(); } catch (x) { if (x.status === 404 && location.hash === hash) { toast('This session was discarded'); go('class=' + s.classroom); } } });
+    else follow(20000, async () => { try { const n = await api('/sessions/' + id); if (location.hash === hash && !waiting && !busy() && JSON.stringify([n.marks, n.counts, n.name]) !== now()) route(); } catch {} });
   }
   async function end(s) {
     if (await ask('End this session?', 'The classroom screen closes and students can no longer scan. You can still correct attendance here.', [{ text: 'Cancel', kind: 'soft' }, { text: 'End session', kind: 'warn', value: true, run: () => api(`/sessions/${s.id}/end`, { method: 'POST' }).then(() => true) }])) { at = null; route(); }
@@ -213,7 +222,13 @@
   }
   async function putAway(c) {
     const has = c.sessions.length;
-    if (await ask(`${has ? 'Archive' : 'Delete'} ${c.name}?`, has ? 'It disappears from your list. Its attendance is kept.' : 'It has no sessions yet, so nothing else is lost.', [{ text: 'Cancel', kind: 'soft' }, { text: has ? 'Archive' : 'Delete', kind: 'warn', value: true, run: () => api('/classrooms/' + c.id, { method: 'DELETE' }).then(() => true) }])) { toast(has ? 'Class archived' : 'Class deleted'); location.hash = ''; }
+    if (await ask(`${has ? 'Archive' : 'Delete'} ${c.name}?`, has ? 'It disappears from your list. Its attendance is kept.' : 'It has no sessions yet, so nothing else is lost.', [{ text: 'Cancel', kind: 'soft' }, { text: has ? 'Archive' : 'Delete', kind: 'warn', value: true, run: () => api('/classrooms/' + c.id, { method: 'DELETE' }).then(() => true) }])) { toast(has ? 'Class archived' : 'Class deleted', has ? { text: 'Undo', run: () => bring(c) } : null); location.hash = ''; }
+  }
+  const bring = async c => { try { await api(`/classrooms/${c.id}/restore`, { method: 'POST' }); toast(`${c.name} is back`); location.hash === '#class=' + c.id ? route() : go('class=' + c.id); } catch (x) { toast(x.message); } };
+  async function archive() {
+    let l; try { l = await api('/classrooms/archived'); } catch (x) { return toast(x.message); }
+    const box = el('div.lines', { style: 'margin-top:1rem' }, l.map(c => el('div', el('span', c.name, el('small', many(c.sessions, 'session'))), el('button.btn.soft', { type: 'button', onclick: () => { box.closest('dialog').shut(); bring(c); } }, 'Restore'))));
+    ask('Archived classes', l.length ? box : 'There are none.', [{ text: 'Close' }]);
   }
 
   /* Projector password: always in view here, and never on a screen the class is looking at */
