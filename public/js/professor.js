@@ -72,12 +72,12 @@
     } catch (x) { if (x.status === 401) return location.replace('/'); if (location.hash === hash) main.replaceChildren(NT.nothing('x', x.status === 404 ? 'This page is gone' : 'This page did not load', x.message, x.status === 404 ? el('button.btn', { onclick: () => go('') }, 'Home') : el('button.btn', { onclick: () => { at = null; route(); } }, 'Try again'))); }
     finally { ready(); }
   }
-  const first = put => { document.title = 'NTProxy'; main.replaceChildren(NT.nothing('people', put > 0 ? 'Create a class' : 'Create your first class', 'Give it a name and add your students. Your sessions and downloads will appear here.', el('button.btn', { onclick: () => create() }, 'New class'), put > 0 && el('div.under', el('button', { type: 'button', onclick: archive }, { svg: 'box' }, 'Archived classes')))); };
+  const first = put => { document.title = 'NTProxy'; main.replaceChildren(NT.nothing('people', put > 0 ? 'Create a class' : 'Create your first class', 'Give it a name and add your students. Your sessions and downloads will appear here.', el('button.btn', { onclick: () => create() }, 'New class'), (put > 0 || phone.matches) && el('div.under', phone.matches && howBtn(), put > 0 && el('button', { type: 'button', onclick: archive }, { svg: 'box' }, 'Archived classes')))); };
 
   /* Home: everything in numbers, each class with its download, the latest sessions and who comes least */
   async function home(hash) {
     const o = await api('/overview'); if (location.hash !== hash) return; document.title = 'NTProxy'; min = o.min;
-    if (unseen()) { if (o.classes.some(c => c.sessions)) NT.saved('nt-tour', 'done'); else if (!shown) { shown = true; await Promise.race([guide(Number(NT.saved('nt-tour'))).catch(() => {}), new Promise(r => setTimeout(r, 1200))]); if (location.hash !== hash) return; } }
+    if (unseen()) { if (o.classes.some(c => c.sessions)) NT.saved('nt-tour', 'done'); else if (!shown && phone.matches) { shown = true; greeted.then(() => guide(Number(NT.saved('nt-tour')))).catch(() => {}); } else if (!shown) { shown = true; await Promise.race([guide(Number(NT.saved('nt-tour'))).catch(() => {}), new Promise(r => setTimeout(r, 1200))]); if (location.hash !== hash) return; } }
     const was = JSON.stringify(o); follow(o.sessions.some(s => !s.ended_at) ? 5000 : 20000, async () => { try { const n = JSON.stringify(await api('/overview')); if (location.hash === hash && n !== was && !busy()) route(); } catch {} });
     if (!o.classes.length) return first(o.archived);
     const sum = k => o.classes.reduce((n, c) => n + c[k], 0), num = (n, t) => el('div', el('b.num', n), el('span', t)), on = c => o.sessions.find(s => !s.ended_at && s.classroom === c.id), several = o.classes.length > 1;
@@ -99,7 +99,7 @@
       main.replaceChildren(...[el('div.title', el('h1', 'Welcome, ' + me.name)), several && el('div.nums', num(pct(sum('present'), sum('held')) || '–', 'Average attendance'), num(o.students, o.students === 1 ? 'Student' : 'Students'), num(o.low, `Below ${min}%`)),
         el('div.sechead', el('h2.sec', several ? 'Your classes' : 'Your class'), el('button.pillbtn', { type: 'button', onclick: () => create() }, { svg: 'plus' }, 'New class')), el('div.group', o.classes.map(line)),
         o.sessions.length > 0 && el('section', el('h2.sec', 'Latest sessions'), el('div.group', o.sessions.slice(0, 3).map(s => el('div.rowl', el('a.cover', { href: '#lecture=' + s.id, 'aria-label': `${s.class}, ${nameOf(s)}` }), two(several ? s.class : nameOf(s), s.ended_at ? several ? `${nameOf(s)}, ${near(s.started_at)}` : `${near(s.started_at)}, ${time(s.started_at)}` : [dot(), ' Running now']), two(`${s.present} of ${s.total}`, 'present', '.r'), el('i.chev', { svg: 'left' }))))),
-        o.archived > 0 && el('div.under', el('button', { type: 'button', onclick: archive }, { svg: 'box' }, 'Archived classes'))].filter(Boolean)); return;
+        el('div.under', howBtn(), o.archived > 0 && el('button', { type: 'button', onclick: archive }, { svg: 'box' }, 'Archived classes'))].filter(Boolean)); return;
     }
     main.replaceChildren(el('div.title', el('div', el('h1', 'Welcome, ' + me.name), el('p.mut', when(Date.now(), { weekday: 'long', day: 'numeric', month: 'long' })))),
       // With one class, its card already says all of this.
@@ -285,13 +285,14 @@
     if (!r) return; toast(r.signed_out ? `Password saved, and ${many(r.signed_out, 'PC')} signed out` : 'Projector password saved');
     await code().catch(() => {}); if ($('.how')) route();
   }
-  /* The walkthrough opens by itself on a professor's first visit, on a laptop, until it is finished or skipped.
+  /* The walkthrough opens by itself on a professor's first visit, on a laptop or a phone, until it is finished or skipped.
      Its files are only fetched for that, or when How it works is pressed. */
-  let shown = false, files; const wide = matchMedia('(min-width:861px)'), unseen = () => wide.matches && NT.saved('nt-tour') !== 'done';
+  let shown = false, files, greeted; const unseen = () => NT.saved('nt-tour') !== 'done';
   const load = n => new Promise((ok, no) => { n.onload = ok; n.onerror = () => { n.remove(); no(new Error("The walkthrough didn't load. Check the internet and try again.")); }; document.head.append(n); });
   const tour = () => (files ||= Promise.all([load(el('link', { rel: 'stylesheet', href: '/css/tour.css' })), load(el('script', { src: '/js/example.js' })).then(() => load(el('script', { src: '/js/tour.js' })))]).catch(e => { files = null; throw e; }));
   const guide = async from => { await tour(); Tour.open({ me, has: () => ({ classes: rooms.length > 0, password: !!pc.set }), home: async () => { if (!location.hash) return; location.hash = ''; for (let i = 0; i < 40 && !$('#side').classList.contains('at-home'); i++) await new Promise(r => setTimeout(r, 25)); } }, from); };
-  $('#guide i').innerHTML = icon('cap'); $('#guide').onclick = () => { shown = true; guide(0).catch(x => toast(x.message)); };
+  const again = () => { shown = true; guide(0).catch(x => toast(x.message)); }, howBtn = () => el('button', { type: 'button', onclick: again }, { svg: 'cap' }, 'How it works');
+  $('#guide i').innerHTML = icon('cap'); $('#guide').onclick = again;
   // The first time on a phone: everything works here too, but the laptop is the better place.
   const onPhone = async () => {
     if (!phone.matches || NT.saved('nt-phone') === 'seen') return;
@@ -306,5 +307,5 @@
   $('#out').onclick = async () => { await api('/logout', { method: 'POST' }).catch(() => {}); location.replace('/'); };
   window.onhashchange = route;
   const booted = NT.loading(main);
-  api('/me').then(({ user }) => { booted(); if (user?.role !== 'professor') return location.replace('/'); me = user; $('#me').textContent = me.name; $('#me').title = me.email; known = code().catch(() => {}); onPhone(); if (unseen()) tour().catch(() => {}); route(); setInterval(() => { if (!document.hidden) { code().catch(() => {}); side().catch(() => {}); } }, 20000); }, x => { booted(); main.replaceChildren(NT.nothing('x', "Can't connect", x.message, el('button.btn', { onclick: () => location.reload() }, 'Try again'))); });
+  api('/me').then(({ user }) => { booted(); if (user?.role !== 'professor') return location.replace('/'); me = user; $('#me').textContent = me.name; $('#me').title = me.email; known = code().catch(() => {}); greeted = onPhone(); if (unseen()) tour().catch(() => {}); route(); setInterval(() => { if (!document.hidden) { code().catch(() => {}); side().catch(() => {}); } }, 20000); }, x => { booted(); main.replaceChildren(NT.nothing('x', "Can't connect", x.message, el('button.btn', { onclick: () => location.reload() }, 'Try again'))); });
 })();
