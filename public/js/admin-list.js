@@ -18,10 +18,10 @@ const List = (() => {
 
   // filters: { key, any: 'All batches', of: row => value or values, options: [[value, label]] or value => label, day: true for a date }
   // sheet: [[heading, row => value]], what Download writes. rolls: true lets many roll numbers be pasted into the search.
-  function make({ page, one, rows, cols, find, filters = [], place, open, empty, sheet, rolls, sort, changed }) {
+  function make({ page, one, rows, cols, find, filters = [], place, open, empty, sheet, rolls, sort, changed, bar }) {
     const { ask } = at(), chosen = Object.fromEntries(filters.map(f => [f.key, ask.get(f.key) || ''])), values = (f, r) => [].concat(f.of(r)).map(String), by = ask.get('sort') || '';
     const text = new Map(rows.map(r => [r, find(r).toLowerCase()])), heads = cols.map(c => slug(c[0])), i = heads.indexOf(by.replace(/^-/, '')), memo = { q: ask.get('q') || '', ...(i >= 0 && cols[i][3] ? { by: i, dir: by[0] === '-' ? -1 : 1 } : {}) };
-    const count = el('span', { 'aria-live': 'polite' }), odd = el('p.mut.note'), clear = el('button.link.wipe', { type: 'button', onclick: () => { filters.forEach(f => { chosen[f.key] = ''; }); t.search.querySelector('input').value = ''; t.redraw(); } }, 'Clear filters');
+    const count = el('span', { 'aria-live': 'polite' }), odd = el('p.mut.note'), clear = ['pc', 'ph'].map(c => el('button.link.wipe.' + c, { type: 'button', onclick: () => { filters.forEach(f => { chosen[f.key] = ''; }); t.search.querySelector('input').value = ''; t.redraw(); } }, 'Clear filters')); // one beside the search, one in the row that slides on a phone
     let want = null, hit = () => true, wait, t;
     const match = q => { const l = rolls ? [...new Set(q.toUpperCase().match(ROLLS) || [])] : []; want = l.length > 1 ? l : null; if (want) { const s = new Set(want); return hit = r => s.has(r.roll); } const k = q.toLowerCase().split(/\s+/).filter(Boolean); return hit = r => { const x = text.get(r); return k.every(w => x.includes(w)); }; };
     const picks = filters.map(f => {
@@ -42,12 +42,12 @@ const List = (() => {
       const h = '#' + page + (p.size || [...p].length ? '?' + p : ''); last[page] = h; if (h !== location.hash) try { history.replaceState(history.state, '', h); } catch {}
     }
     const seen = l => {
-      count.textContent = l.length === rows.length ? many(rows.length, one) : `${l.length} of ${many(rows.length, one)}`; clear.hidden = !memo.q?.trim() && !filters.some(f => chosen[f.key]); picks.forEach(draw);
+      count.textContent = l.length === rows.length ? many(rows.length, one) : `${l.length} of ${many(rows.length, one)}`; clear.forEach(b => { b.hidden = !memo.q?.trim() && !filters.some(f => chosen[f.key]); }); picks.forEach(draw);
       const none = want && want.filter(x => !rows.some(r => r.roll === x)); odd.textContent = none?.length ? `Not on the list: ${none.slice(0, 20).join(', ')}${none.length > 20 ? ` and ${none.length - 20} more` : ''}` : ''; changed?.(l, want); clearTimeout(wait); wait = setTimeout(put, 200);
     };
     t = NT.table({ rows, cols: cols.map(([h, v, r, s, c]) => ({ h, v, r, s, c })), find, match, memo, seen, sort, keep: r => inside(r), place, empty, open: open && (r => { put(); open(r); }), none: 'Nothing matches. Clear the filters to see everything.' }); now = t;
     const name = () => [page, ...picks.filter(({ f }) => chosen[f.key]).map(({ f, s }) => slug(/^\d{4}-/.test(chosen[f.key]) ? chosen[f.key] : s.selectedOptions[0].textContent.replace(/ \(\d+\)$/, '')))].join('-');
-    return { count, shown: t.shown, save: sheet && el('button.btn.soft', { onclick: () => { const l = t.shown(); if (!l.length) return toast('There is nothing to download.'); download(name(), [sheet.map(c => c[0]), ...l.map(r => sheet.map(c => c[1](r)))]); } }, 'Download'), body: rows.length ? [el('div.filters', t.search), el('div.sifts', picks.flatMap(({ s, d }) => [s, d]), clear), odd, ...t.body] : t.body };
+    return { count, shown: t.shown, save: sheet && el('button.btn.soft', { onclick: () => { const l = t.shown(); if (!l.length) return toast('There is nothing to download.'); download(name(), [sheet.map(c => c[0]), ...l.map(r => sheet.map(c => c[1](r)))]); } }, 'Download'), body: rows.length ? [el('div.filters', t.search, clear[0]), el('div.sifts', picks.flatMap(({ s, d }) => [s, d]), clear[1]), odd, bar || '', ...t.body] : t.body };
   }
   // Draws enough of a long list to scroll back to where someone was.
   const upTo = y => { while (now?.more && document.documentElement.scrollHeight < y + innerHeight && now.more()); };

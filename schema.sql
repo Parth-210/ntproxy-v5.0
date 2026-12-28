@@ -182,6 +182,18 @@ CREATE TABLE reset_requests (
 );
 CREATE UNIQUE INDEX one_pending_reset ON reset_requests(student_id) WHERE status = 'pending';
 
+-- What admins did to people, classes and sessions. Rows are only ever added.
+CREATE TABLE admin_log (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  admin_id BIGINT NOT NULL REFERENCES admins(id),
+  type TEXT NOT NULL,
+  what TEXT NOT NULL,
+  about TEXT NOT NULL,
+  detail TEXT,
+  link TEXT
+);
+
 -- What went wrong for someone. role and user_id are empty when nobody was signed in.
 CREATE TABLE reports (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

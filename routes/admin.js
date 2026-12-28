@@ -1,9 +1,9 @@
 const { q, one, tx } = require('../lib/db');
 const { h, fail, text, id } = require('../lib/http');
 const { need } = require('../lib/auth');
-const { ROLL, clean } = require('../lib/csv');
-const { counted, state, classesOf } = require('../lib/sessions');
-const { clear, reset } = require('../lib/passkeys');
+const { ROLL, clean, readClassList } = require('../lib/csv');
+const { counted, state, classesOf } = require('../lib/sessions'), { dayTime } = require('../lib/time');
+const { clear, reset } = require('../lib/passkeys'), note = require('../lib/note');
 const r = require('express').Router();
 r.use(need('admin'));
 
@@ -26,30 +26,38 @@ const taken = e => { if (e.code === '23505') fail(409, 'Someone already has this
 
 // Which sessions count is worked out once per session, never once per mark: a semester has hundreds of thousands of marks.
 const OK = `ok AS MATERIALIZED (SELECT s.id, s.classroom_id FROM sessions s WHERE ${counted})`, SUM = `count(*)::int AS held, count(*) FILTER (WHERE a.present)::int AS present`;
-const short = where => `SELECT l.*, n.total, n.present FROM (SELECT s.id, s.name, s.started_at, c.name AS class, p.name AS professor FROM sessions s JOIN classrooms c ON c.id = s.classroom_id JOIN professors p ON p.id = c.professor_id WHERE ${where} ORDER BY s.started_at DESC LIMIT 40) l,
+const short = where => `SELECT l.*, n.total, n.present FROM (SELECT s.id, s.name, s.started_at, s.ended_at, ${state}, c.id AS classroom, c.name AS class, p.name AS professor FROM sessions s JOIN classrooms c ON c.id = s.classroom_id JOIN professors p ON p.id = c.professor_id WHERE ${where} ORDER BY s.started_at DESC LIMIT 40) l,
   LATERAL (SELECT count(*)::int AS total, count(*) FILTER (WHERE a.present)::int AS present FROM attendance a WHERE a.session_id = l.id) n ORDER BY l.started_at DESC`;
 r.get('/overview', h(async () => ({
   ...(await one(`SELECT (SELECT count(*)::int FROM students WHERE active) AS students, (SELECT count(*)::int FROM passkeys k JOIN students s ON s.id = k.student_id WHERE s.active) AS students_ready,
     (SELECT count(*)::int FROM professors WHERE active) AS professors, (SELECT count(*)::int FROM classrooms WHERE archived_at IS NULL) AS classrooms,
     (SELECT count(*)::int FROM sessions) AS lectures, (SELECT count(*)::int FROM reset_requests WHERE status = 'pending') AS resets`)),
+  waiting: await q(`SELECT r.id, r.created_at, s.id AS student, s.name, s.roll, (SELECT count(*)::int FROM reset_requests x WHERE x.student_id = s.id) AS asked FROM reset_requests r JOIN students s ON s.id = r.student_id WHERE r.status = 'pending' ORDER BY r.created_at LIMIT 200`),
   live: await q(short('s.ended_at IS NULL')), latest: (await q(short(counted))).slice(0, 6),
   reports: (await one('SELECT count(*)::int AS n FROM reports WHERE typed AND done_at IS NULL').catch(() => null))?.n || 0
 })));
-r.get('/classrooms', h(() => q(`WITH ${OK}, t AS (SELECT ok.classroom_id, count(*) AS held, count(*) FILTER (WHERE a.present) AS present FROM ok JOIN attendance a ON a.session_id = ok.id GROUP BY 1)
+const rooms = (where = 'true', v) => q(`WITH ${OK}, t AS (SELECT ok.classroom_id, count(*) AS held, count(*) FILTER (WHERE a.present) AS present FROM ok JOIN attendance a ON a.session_id = ok.id GROUP BY 1)
   SELECT c.id, c.name, c.archived_at, c.professor_id, p.name AS professor, (SELECT count(*)::int FROM roster WHERE classroom_id = c.id) AS students,
     (SELECT count(*)::int FROM ok WHERE classroom_id = c.id) AS lectures, (SELECT max(started_at) FROM sessions WHERE classroom_id = c.id) AS last, round(100.0 * t.present / NULLIF(t.held, 0), 1)::float AS percent
-  FROM classrooms c JOIN professors p ON p.id = c.professor_id LEFT JOIN t ON t.classroom_id = c.id ORDER BY p.name, c.name`)));
+  FROM classrooms c JOIN professors p ON p.id = c.professor_id LEFT JOIN t ON t.classroom_id = c.id WHERE ${where} ORDER BY p.name, c.name`, v);
+r.get('/classrooms', h(() => rooms()));
 r.get('/lectures', h(() => q(`WITH t AS (SELECT session_id, count(*)::int AS total, count(*) FILTER (WHERE present)::int AS present, count(*) FILTER (WHERE present AND source <> 'scan')::int AS by_hand FROM attendance GROUP BY 1)
   SELECT s.id, s.name, s.started_at, s.ended_at, ${state}, c.id AS classroom, c.name AS class, p.id AS professor_id, p.name AS professor, coalesce(t.total, 0) AS total, coalesce(t.present, 0) AS present, coalesce(t.by_hand, 0) AS by_hand
   FROM sessions s JOIN classrooms c ON c.id = s.classroom_id JOIN professors p ON p.id = c.professor_id LEFT JOIN t ON t.session_id = s.id ORDER BY s.started_at DESC`)));
-// One student's mark, or with no roll number, a whole session archived or put back.
-r.get('/changes', h(() => q(`SELECT l.*, d.name AS by, c.name AS class, s.started_at FROM (
-    SELECT at, session_id, actor_id, reason, roll, present, null::boolean AS counts FROM attendance_log WHERE source = 'admin'
-    UNION ALL SELECT at, session_id, actor_id, reason, null, null, counts FROM session_log WHERE source = 'admin') l
-  JOIN admins d ON d.id = l.actor_id JOIN sessions s ON s.id = l.session_id JOIN classrooms c ON c.id = s.classroom_id ORDER BY l.at DESC LIMIT 300`)));
-
-r.get('/resets', h(() => q(`SELECT r.id, r.created_at, r.status, r.decided_at, COALESCE(p.name, d.name) AS decided_by, (r.professor_id IS NOT NULL) AS by_professor, (r.decided_at = r.created_at) AS direct, s.id AS student, s.name, s.roll, (SELECT count(*)::int FROM reset_requests x WHERE x.student_id = s.id) AS asked
-  FROM reset_requests r JOIN students s ON s.id = r.student_id LEFT JOIN admins d ON d.id = r.decided_by LEFT JOIN professors p ON p.id = r.professor_id ORDER BY (r.status = 'pending') DESC, r.created_at DESC LIMIT 200`)));
+// Everything admins did, and every passkey reset, newest first. Marks changed in one go are one line.
+r.get('/history', h(async () => {
+  const [marks, turns, resets, notes] = await Promise.all([
+    q(`SELECT l.*, d.name AS by, c.name AS class, s.started_at FROM (SELECT at, actor_id, session_id, reason, present, count(*)::int AS n, min(roll) AS roll FROM attendance_log WHERE source = 'admin' GROUP BY at, actor_id, session_id, reason, present) l
+      JOIN admins d ON d.id = l.actor_id JOIN sessions s ON s.id = l.session_id JOIN classrooms c ON c.id = s.classroom_id ORDER BY l.at DESC LIMIT 2000`),
+    q(`SELECT l.at, l.session_id, l.reason, l.counts, d.name AS by, c.name AS class, s.started_at FROM session_log l JOIN admins d ON d.id = l.actor_id JOIN sessions s ON s.id = l.session_id JOIN classrooms c ON c.id = s.classroom_id WHERE l.source = 'admin' ORDER BY l.at DESC LIMIT 2000`),
+    q(`SELECT r.decided_at AS at, r.status, (r.decided_at = r.created_at) AS direct, (r.professor_id IS NOT NULL) AS professor, COALESCE(p.name, d.name) AS by, s.id, s.name, s.roll FROM reset_requests r JOIN students s ON s.id = r.student_id
+      LEFT JOIN admins d ON d.id = r.decided_by LEFT JOIN professors p ON p.id = r.professor_id WHERE r.status <> 'pending' ORDER BY r.decided_at DESC LIMIT 2000`),
+    q('SELECT l.at, l.type, l.what, l.about, l.detail, l.link, d.name AS by FROM admin_log l JOIN admins d ON d.id = l.admin_id ORDER BY l.id DESC LIMIT 2000')]);
+  const lecture = l => `${l.class}, ${dayTime(l.started_at)}`;
+  return [...marks.map(l => ({ at: l.at, by: l.by, type: 'attendance', what: l.present ? 'Marked present' : 'Marked absent', about: `${l.n > 1 ? l.n + ' students' : l.roll}, ${lecture(l)}`, detail: l.reason, link: 'lectures=' + l.session_id })),
+    ...turns.map(l => ({ at: l.at, by: l.by, type: 'sessions', what: l.counts ? 'Restored session' : 'Archived session', about: lecture(l), detail: l.reason, link: 'lectures=' + l.session_id })),
+    ...resets.map(l => ({ at: l.at, by: l.by, professor: l.professor, type: 'passkeys', what: l.direct || l.professor ? 'Reset passkey' : l.status === 'approved' ? 'Approved reset' : 'Rejected reset', about: `${l.name}, ${l.roll}`, detail: null, link: 'students=' + l.id })), ...notes].sort((a, b) => b.at - a.at).slice(0, 5000);
+}));
 r.post('/resets/:id', h(req => tx(async run => {
   const yes = req.body.approve === true;
   const [x] = await run(`UPDATE reset_requests SET status = $2, decided_by = $3, decided_at = now() WHERE id = $1 AND status = 'pending' RETURNING student_id`, [id(req.params.id), yes ? 'approved' : 'rejected', req.user.id]);
@@ -76,12 +84,59 @@ const LIST = {
   admins: 'SELECT id, name, email, active FROM admins ORDER BY name'
 };
 r.get('/people/:kind', h(req => { kind(req); return q(LIST[req.params.kind]); }));
-// Everything about one student: their details, each class and each session.
+// Everything about one student: their details, each class and each session. The roll number works in place of the id.
 r.get('/people/students/:id', h(async req => {
-  const s = await one('SELECT s.*, EXISTS (SELECT 1 FROM passkeys WHERE student_id = s.id) AS ready FROM students s WHERE s.id = $1', [id(req.params.id)]) || fail(404, 'This student is not on the list.');
+  const p = clean(req.params.id), s = await one(`SELECT s.*, (k.id IS NOT NULL) AS ready, k.created_at AS passkey_at, k.last_used_at AS passkey_used FROM students s LEFT JOIN passkeys k ON k.student_id = s.id WHERE ${ROLL.test(p) ? 's.roll' : 's.id'} = $1`, [ROLL.test(p) ? p : id(p)]) || fail(404, 'This student is not on the list.');
   const sessions = await q(`SELECT s.id, s.name, s.started_at, c.name AS class, a.present, a.source, a.marked_at FROM attendance a JOIN sessions s ON s.id = a.session_id JOIN classrooms c ON c.id = s.classroom_id
     WHERE a.roll = $1 AND ${counted} ORDER BY s.started_at DESC`, [s.roll]);
   return { ...s, classes: await classesOf(s.roll, true), sessions };
+}));
+// Everything about one professor. Their projector password is never shown, only whether it is set.
+r.get('/people/professors/:id', h(async req => {
+  const pid = id(req.params.id), p = await one(`SELECT p.id, p.name, p.email, p.active, (p.projector_key IS NOT NULL) AS password, greatest(p.seen_at, (SELECT max(s.started_at) FROM sessions s JOIN classrooms c ON c.id = s.classroom_id WHERE c.professor_id = p.id)) AS seen_at FROM professors p WHERE p.id = $1`, [pid]) || fail(404, 'This professor is not on the list.');
+  const [classes, sessions, held] = await Promise.all([rooms('c.professor_id = $1', [pid]), q(short('c.professor_id = $1'), [pid]), one('SELECT count(*)::int AS n FROM sessions s JOIN classrooms c ON c.id = s.classroom_id WHERE c.professor_id = $1', [pid])]);
+  return { ...p, classes, sessions: sessions.slice(0, 8), held: held.n };
+}));
+
+/* Many students at once */
+// The rest of a new student's details follow from their roll number: whoever starts with the same letters and year is in the
+// same batch and branch. For a new batch, the year before says the branch.
+const parts = r => /^([A-Z]+)(\d\d)([A-Z]+)/.exec(r).slice(1);
+async function fillIn(list) {
+  const secs = await q(`SELECT regexp_replace(roll, '\\d+$', '') AS pre, admission_year, program, branch, specialization, split_part(email, '@', 2) AS domain FROM students GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY count(*) DESC, 2 DESC`);
+  return list.map(({ roll, name }) => {
+    const [a, y, b] = parts(roll), same = secs.find(s => s.pre === a + y + b), like = same || secs.filter(s => s.pre.startsWith(a) && s.pre.slice(a.length + 2) === b).sort((x, z) => z.admission_year - x.admission_year)[0];
+    return { roll, name, email: `${roll.toLowerCase()}@${like?.domain || 'iiitsurat.ac.in'}`, admission_year: same?.admission_year || 2000 + +y, program: like?.program || null, branch: like?.branch || null, specialization: like?.specialization || null, sure: !!like };
+  });
+}
+// Says what would happen, and changes nothing.
+r.post('/students/check', h(async req => {
+  const single = req.body.roll != null, roll = clean(req.body.roll), got = single ? { students: ROLL.test(roll) ? [{ roll, name: '' }] : [], problems: [] } : readClassList(req.body.csv);
+  if (got.error) fail(400, got.error, 'file'); if (got.students.length > 1000) fail(400, `This file has ${got.students.length} students. Add up to 1000 at a time.`, 'file');
+  const here = await q('SELECT id, roll, name, active FROM students WHERE roll = ANY($1) ORDER BY roll', [got.students.map(s => s.roll)]), known = new Set(here.map(s => s.roll)), rest = await fillIn(got.students.filter(s => !known.has(s.roll)));
+  const used = new Set((await q('SELECT email FROM students WHERE email = ANY($1)', [rest.map(s => s.email)])).map(s => s.email)), why = s => (used.has(s.email) ? 'Another student has this email' : !single && !s.name ? 'No name' : null);
+  return { fresh: rest.filter(s => !why(s)), here, problems: [...got.problems, ...rest.filter(why).map(s => ({ value: s.roll, why: why(s) }))] };
+}));
+r.post('/students/add', h(async req => {
+  const l = Array.isArray(req.body.students) ? req.body.students : [], seen = new Set(); if (!l.length || l.length > 1000) fail(400, 'Add 1 to 1000 students at a time.');
+  const list = l.map(s => ({ roll: clean(s?.roll), name: text(s?.name, 150, 'Every name') })).filter(s => { if (!ROLL.test(s.roll)) fail(400, 'Every student needs a full roll number.'); return !seen.has(s.roll) && seen.add(s.roll); }), all = await fillIn(list), col = k => all.map(s => s[k]);
+  return tx(async run => {
+    const added = (await run(`INSERT INTO students (roll, name, email, admission_year, program, branch, specialization) SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::int[], $5::text[], $6::text[], $7::text[]) ON CONFLICT DO NOTHING RETURNING roll`,
+      ['roll', 'name', 'email', 'admission_year', 'program', 'branch', 'specialization'].map(col))).map(s => s.roll).sort();
+    if (added.length) await note(run, req.user, 'people', added.length === 1 ? 'Added student' : 'Added students', added.length === 1 ? added[0] : `${added.length} students`, added.length > 1 ? `${added[0]} to ${added.at(-1)}` : null, added.length === 1 ? 'students=' + added[0] : null);
+    return { added: added.length, skipped: list.length - added.length };
+  });
+}));
+// One thing done to many students. It changes only those it applies to.
+r.post('/students/bulk', h(async req => {
+  const ids = [...new Set((Array.isArray(req.body.ids) ? req.body.ids : []).map(x => id(String(x))))], act = req.body.act; if (!ids.length || ids.length > 200) fail(400, 'Choose 1 to 200 students.'); if (!['reset', 'off', 'on'].includes(act)) fail(400, 'Choose what to do.');
+  return tx(async run => {
+    if (act === 'reset') { const l = await run('SELECT s.id FROM students s JOIN passkeys k ON k.student_id = s.id WHERE s.id = ANY($1) ORDER BY s.id FOR UPDATE OF s', [ids]); for (const s of l) await reset(run, s.id, { admin: req.user.id }); return { done: l.length }; }
+    const l = (await run('UPDATE students SET active = $2 WHERE id = ANY($1) AND active <> $2 RETURNING roll', [ids, act === 'on'])).map(s => s.roll).sort();
+    if (act === 'off') await run(`DELETE FROM logins WHERE role = 'student' AND user_id = ANY($1)`, [ids]);
+    if (l.length) await note(run, req.user, 'people', act === 'on' ? 'Turned on' : 'Turned off', l.length === 1 ? l[0] : `${l.length} students`, l.length > 1 ? l.slice(0, 20).join(', ') + (l.length > 20 ? ` and ${l.length - 20} more` : '') : null);
+    return { done: l.length };
+  });
 }));
 r.post('/people/students/:id/reset-passkey', h(req => tx(async run => {
   const [s] = await run('SELECT s.id FROM students s JOIN passkeys k ON k.student_id = s.id WHERE s.id = $1 FOR UPDATE OF s', [id(req.params.id)]);
@@ -89,9 +144,14 @@ r.post('/people/students/:id/reset-passkey', h(req => tx(async run => {
   await reset(run, s.id, { admin: req.user.id });
   return { ok: true };
 })));
+const told = (run, req, k, what, p, detail) => note(run, req.user, 'people', what, p.roll ? `${p.name}, ${p.roll}` : p.name, detail, k.role === 'admin' ? 'admins' : `${req.params.kind}=${p.id}`);
+const LABEL = { name: 'Name', email: 'Email', roll: 'Roll number', admission_year: 'Admission year', program: 'Degree', branch: 'Branch', specialization: 'Specialization' };
 r.post('/people/:kind', h(async req => {
-  const v = person(kind(req), req.body), c = Object.keys(v);
-  return one(`INSERT INTO ${req.params.kind} (${c}) VALUES (${c.map((_, i) => '$' + (i + 1))}) RETURNING id`, Object.values(v)).catch(taken);
+  const k = kind(req), v = person(k, req.body), c = Object.keys(v);
+  return tx(async run => {
+    const [made] = await run(`INSERT INTO ${req.params.kind} (${c}) VALUES (${c.map((_, i) => '$' + (i + 1))}) RETURNING id`, Object.values(v));
+    await told(run, req, k, `Added ${k.role}`, { ...v, id: made.id }); return made;
+  }).catch(taken);
 }));
 r.put('/people/:kind/:id', h(async req => {
   const k = kind(req), v = person(k, req.body), pid = id(req.params.id);
@@ -102,6 +162,7 @@ r.put('/people/:kind/:id', h(async req => {
     if (v.roll && v.roll !== old.roll && (await run('SELECT 1 FROM attendance WHERE roll = $1 LIMIT 1', [old.roll])).length) fail(409, "This roll number already has attendance, so it can't be changed.");
     const c = Object.keys(v);
     await run(`UPDATE ${req.params.kind} SET ${c.map((x, i) => `${x} = $${i + 2}`)} WHERE id = $1`, [pid, ...Object.values(v)]);
+    const diff = c.filter(x => v[x] !== old[x]).map(x => `${LABEL[x]}: ${old[x] ?? 'empty'} to ${v[x] ?? 'empty'}`); if (diff.length) await told(run, req, k, `Edited ${k.role}`, { ...v, id: pid }, diff.join('. '));
     // A changed email means a different person may own the account.
     if (v.email !== old.email) { await run('DELETE FROM logins WHERE role = $1 AND user_id = $2', [k.role, pid]); await run('DELETE FROM email_codes WHERE email = $1', [old.email]); }
     return { ok: true };
@@ -111,8 +172,10 @@ r.put('/people/:kind/:id', h(async req => {
 r.post('/people/:kind/:id/active', h(async req => {
   const k = kind(req), pid = id(req.params.id), on = req.body.active === true;
   if (k.role === 'admin' && !on && pid === req.user.id) fail(400, "You can't turn off your own account.");
-  if (!await one(`UPDATE ${req.params.kind} SET active = $2 WHERE id = $1 RETURNING id`, [pid, on])) fail(404, 'Not found.');
-  if (!on) await q('DELETE FROM logins WHERE role = $1 AND user_id = $2', [k.role, pid]);
-  return { ok: true };
+  return tx(async run => {
+    const [p] = await run(`UPDATE ${req.params.kind} p SET active = $2 FROM (SELECT id, active FROM ${req.params.kind} WHERE id = $1 FOR UPDATE) o WHERE p.id = o.id RETURNING p.*, o.active AS was`, [pid, on]); if (!p) fail(404, 'Not found.');
+    if (!on) await run('DELETE FROM logins WHERE role = $1 AND user_id = $2', [k.role, pid]);
+    if (p.was !== on) await told(run, req, k, on ? 'Turned on' : 'Turned off', p); return { ok: true };
+  });
 }));
 module.exports = r;

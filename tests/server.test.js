@@ -18,7 +18,7 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
   const db = require('../lib/db'), { build } = require('../server'), qr = require('../lib/qr'), Phone = require('./phone'), codes = require('../lib/mail').capture();
   db.connect(url);
   await db.q('DROP SCHEMA public CASCADE'); await db.q('CREATE SCHEMA public'); await db.q(fs.readFileSync(path.join(__dirname, '../schema.sql'), 'utf8'));
-  await db.q('DROP TABLE report_images, reports'); await db.q('ALTER TABLE professors DROP COLUMN seen_at'); for (let i = 0; i < 2; i++) await require('../lib/upgrade')(); // the live database got this table later, and every start asks again
+  await db.q('DROP TABLE report_images, reports, admin_log'); await db.q('ALTER TABLE professors DROP COLUMN seen_at'); for (let i = 0; i < 2; i++) await require('../lib/upgrade')(); // the live database got this table later, and every start asks again
   const N = 200, rolls = Array.from({ length: N }, (_, i) => 'UI24CS' + String(i + 1).padStart(3, '0')), mail = r => r.toLowerCase() + '@iiitsurat.ac.in';
   await db.q('INSERT INTO students (roll, name, email) SELECT x, $2 || x, lower(x) || $3 FROM unnest($1::text[]) x', [rolls, 'Student ', '@iiitsurat.ac.in']);
   await db.q(`INSERT INTO students (roll, name, email) VALUES ('UI24EC001','New Person','ui24ec001@iiitsurat.ac.in')`);
@@ -192,7 +192,7 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     assert.equal((await ok(prof('/sessions/' + bad))).decided.by, 'Prof One'); assert.equal((await ok(prof(`/sessions/${bad}/history`))).filter(x => !x.roll).length, 1, 'pressing twice is kept once');
     assert.equal((await set(admin, true)).status, 400); await ok(set(admin, true, 'It was a real class')); assert.deepEqual(await seen(), [2, 1, -2, false]);
     const top = (await ok(prof(`/sessions/${bad}/history`)))[0]; assert.deepEqual([top.counts, top.by, top.reason, top.source], [true, 'Admin', 'It was a real class', 'admin']);
-    const log = (await ok(admin('/admin/changes')))[0]; assert.deepEqual([log.roll, log.counts, log.class, log.reason], [null, true, 'Maths', 'It was a real class']);
+    const log = (await ok(admin('/admin/history')))[0]; assert.deepEqual([log.what, log.by, log.detail, log.link], ['Restored session', 'Admin', 'It was a real class', 'lectures=' + bad]); assert.match(log.about, /^Maths, /);
     // Its only scan is corrected to absent: it stops counting on every page, not just one.
     await ok(prof(`/sessions/${bad}/marks`, { marks: [{ id: randomUUID(), roll: three[0], present: false }] })); assert.deepEqual(await seen(), [1, 1, 0, false]);
     // Nobody came, and the professor says it counts.
@@ -298,19 +298,43 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     assert.deepEqual([s.roll, s.ready, s.active, s.classes.length], [rolls[61], true, true, 2]); assert.equal(s.sessions.length, s.classes.reduce((n, c) => n + c.held, 0)); assert.equal(s.sessions.filter(x => x.class === 'DSA' && x.present).length, dsa.present);
     for (const b of [prof, people[61].b]) { assert.equal((await b(at)).status, 403); assert.equal((await b(at + '/reset-passkey', {})).status, 403); } assert.equal((await admin('/admin/people/students/999999')).status, 404);
     await ok(admin(at + '/reset-passkey', {})); assert.equal((await ok(people[61].b('/me'))).user, null); assert.equal((await admin(at + '/reset-passkey', {})).status, 404); assert.equal((await ok(admin(at))).ready, false);
-    const log = (await ok(admin('/admin/resets'))).find(r => r.roll === rolls[61]); assert.deepEqual([log.status, log.by_professor, log.direct, log.decided_by], ['approved', false, true, 'Admin']); assert.equal((await signIn(browser(), mail(rolls[61]))).next, 'register');
+    const log = (await ok(admin('/admin/history'))).find(r => r.type === 'passkeys' && r.link === 'students=' + id); assert.deepEqual([log.what, log.professor, log.by], ['Reset passkey', false, 'Admin']); assert.equal((await ok(admin('/admin/people/students/' + rolls[61].toLowerCase()))).id, id, 'the roll number works too'); assert.equal((await signIn(browser(), mail(rolls[61]))).next, 'register');
   });
   await t.test('a student sees their own classes, and an approved reset removes the passkey', async () => {
     const [c] = await ok(people[0].b('/my/classes')); assert.equal(c.name, 'DSA'); assert.equal(c.held, 3); assert.equal((await ok(people[0].b('/my/classes/' + room.id))).length, 3);
     const b = browser(); assert.equal((await signIn(b, mail(rolls[1]), true)).next, 'passkey'); await ok(b('/passkey/reset', {})); await ok(b('/passkey/reset', {}));
-    const [q] = await ok(admin('/admin/resets')); assert.equal((await prof('/admin/resets')).status, 403); await ok(admin('/admin/resets/' + q.id, { approve: true }));
+    const [q] = (await ok(admin('/admin/overview'))).waiting; assert.deepEqual([q.roll, q.asked], [rolls[1], 1]); assert.equal((await prof('/admin/overview')).status, 403); await ok(admin('/admin/resets/' + q.id, { approve: true }));
     assert.equal((await ok(people[1].b('/me'))).user, null); const o = await ok(browser()('/passkey/options', {})); assert.equal((await browser()('/passkey/login', { id: o.id, response: people[1].ph.get(o.options) })).data.code, 'no-passkey');
     // The lists: whole, with what the filters need, and counted by the same rule as everywhere else.
     const [L, S, P, C] = await Promise.all(['/lectures', '/people/students', '/people/professors', '/classrooms'].map(x => ok(admin('/admin' + x)))), n = async s => (await db.one(s)).n, top = await ok(admin('/admin/overview'));
     assert.equal(L.length, await n('SELECT count(*)::int AS n FROM sessions')); assert.equal(S.length, await n('SELECT count(*)::int AS n FROM students')); assert.equal(S.filter(s => s.ready && s.active).length, top.students_ready); assert.ok(S.filter(s => s.ready).every(s => s.passkey_at)); assert.ok(L.every(l => P.some(p => p.id === l.professor_id) && C.some(c => c.id === l.classroom)));
     const sum = (l, k) => l.reduce((a, b) => a + b[k], 0), on = L.filter(l => l.counted); assert.equal(sum(S, 'held'), sum(on, 'total')); assert.equal(sum(S, 'present'), sum(on, 'present')); assert.equal(sum(C, 'lectures'), on.length); assert.equal(sum(P, 'sessions'), L.length); assert.ok(P.find(p => p.name === 'Prof One').seen_at); assert.ok(P.every(p => p.projector_key === undefined && p.projector_sealed === undefined));
     const never = await db.one("INSERT INTO professors (name, email) VALUES ('Never Here', 'never@iiitsurat.ac.in') RETURNING id"), him = (await ok(admin('/admin/people/professors'))).find(p => p.id === never.id); assert.deepEqual([him.seen_at, him.password, him.classes, him.sessions], [null, false, 0, 0]);
-    for (const p of ['/admin/overview', '/admin/classrooms', '/admin/lectures', '/admin/changes', '/admin/people/students', '/admin/people/admins']) await ok(admin(p));
+    for (const p of ['/admin/overview', '/admin/classrooms', '/admin/lectures', '/admin/history', '/admin/people/students', '/admin/people/admins']) await ok(admin(p));
+  });
+  await t.test('an admin adds many students, changes classes, and every step is in the history', async () => {
+    const history = async n => (await ok(admin('/admin/history'))).filter(x => ['people', 'classes'].includes(x.type)).slice(0, n), last = async () => { const [x] = await history(1); return [x.what, x.about, x.detail]; };
+    await db.q(`INSERT INTO students (roll, name, email, admission_year, program, branch) VALUES ('ZZ30QA01','Old One','zz30qa01@college.test',2030,'B.Tech','Quality')`);
+    // The rest of a new student follows from the roll number: same batch, same branch in another year, or nobody alike.
+    const one = async roll => (await ok(admin('/admin/students/check', { roll }))), like = x => [x.email, x.admission_year, x.program, x.branch, x.sure]; assert.deepEqual(like((await one('zz30qa02')).fresh[0]), ['zz30qa02@college.test', 2030, 'B.Tech', 'Quality', true]); assert.deepEqual(like((await one('ZZ31QA01')).fresh[0]), ['zz31qa01@college.test', 2031, 'B.Tech', 'Quality', true]); assert.deepEqual(like((await one('YY31XX01')).fresh[0]), ['yy31xx01@iiitsurat.ac.in', 2031, null, null, false]);
+    assert.equal((await one('ZZ30QA01')).here[0].name, 'Old One'); assert.deepEqual(await one('ZZ30'), { fresh: [], here: [], problems: [] });
+    const c = await ok(admin('/admin/students/check', { csv: 'Roll No,Name\nZZ30QA01,Old One\nZZ30QA02,New Two\nZZ30QA03,"New, Three"\nZZ30QA04,\nhello,Someone\n' })); assert.deepEqual([c.fresh.map(s => s.name), c.here.length, c.problems.length], [['New Two', 'New, Three'], 1, 2]);
+    assert.equal((await db.one(`SELECT count(*)::int AS n FROM students WHERE roll LIKE 'ZZ30%'`)).n, 1, 'checking changes nothing');
+    assert.deepEqual(await ok(admin('/admin/students/add', { students: [...c.fresh, { roll: 'ZZ30QA01', name: 'Someone Else' }] })), { added: 2, skipped: 1 }); assert.deepEqual(await last(), ['Added students', '2 students', 'ZZ30QA02 to ZZ30QA03']); assert.equal((await db.one(`SELECT name FROM students WHERE roll = 'ZZ30QA01'`)).name, 'Old One');
+    for (const x of [{}, { students: [] }, { students: [{ roll: 'ZZ30QA09' }] }, { students: [{ roll: 'ZZ30', name: 'x' }] }, { students: [null] }]) assert.equal((await admin('/admin/students/add', x)).status, 400);
+    // Many at once.
+    const ids = (await db.q(`SELECT id FROM students WHERE roll LIKE 'ZZ30%' ORDER BY roll`)).map(s => s.id); assert.equal((await ok(admin('/admin/students/bulk', { ids: ids.slice(0, 2), act: 'off' }))).done, 2); assert.equal((await ok(admin('/admin/students/bulk', { ids, act: 'off' }))).done, 1, 'only those it changes'); assert.deepEqual(await last(), ['Turned off', 'ZZ30QA03', null]);
+    assert.equal((await ok(admin('/admin/students/bulk', { ids, act: 'on' }))).done, 3); assert.equal((await ok(admin('/admin/students/bulk', { ids, act: 'reset' }))).done, 0); for (const x of [{ ids: [], act: 'on' }, { ids, act: 'delete' }, { act: 'on' }, { ids: Array.from({ length: 201 }, (_, i) => i + 1), act: 'on' }]) assert.equal((await admin('/admin/students/bulk', x)).status, 400);
+    // Editing says what changed; saving without a change says nothing.
+    const at = '/admin/people/students/' + ids[0], s = await ok(admin(at)), put = b => admin(at, { ...s, ...b }, 'PUT'); await ok(put({ name: 'New Name' })); assert.deepEqual(await last(), ['Edited student', 'New Name, ZZ30QA01', 'Name: Old One to New Name']); const size = (await history()).length; await ok(put({ name: 'New Name' })); await ok(admin(at + '/active', { active: true })); assert.equal((await history()).length, size);
+    // Classes: a professor's own changes stay out of it.
+    const room = await ok(prof('/classrooms', { name: 'Draft', students: [] })), here = '/classrooms/' + room.id; await ok(prof(here, { name: 'Draft 2' }, 'PATCH')); assert.equal((await history()).length, size); await ok(admin(here, { name: 'Physics' }, 'PATCH')); assert.deepEqual(await last(), ['Renamed class', 'Draft 2, Prof One', 'Now Physics']); await ok(admin(here, { name: 'Physics' }, 'PATCH')); assert.equal((await history()).length, size + 1);
+    await ok(admin(here + '/students', { rolls: ['ZZ30QA01', 'ZZ30QA02'] })); assert.deepEqual(await last(), ['Added to class', 'Physics, Prof One', 'ZZ30QA01, ZZ30QA02']); await ok(admin(here + '/students/ZZ30QA02', undefined, 'DELETE')); assert.deepEqual(await last(), ['Removed from class', 'Physics, Prof One', 'ZZ30QA02']);
+    assert.equal((await ok(admin(here, undefined, 'DELETE'))).deleted, false, 'an admin only archives'); assert.equal((await last())[0], 'Archived class'); await ok(admin(here + '/restore', {})); assert.equal((await last())[0], 'Restored class');
+    // One professor: the same numbers as in the lists, and never the password.
+    const him = (await ok(admin('/admin/people/professors'))).find(p => p.name === 'Prof One'), p = await ok(admin('/admin/people/professors/' + him.id)); assert.deepEqual([p.held, p.classes.filter(c => !c.archived_at).length, p.password, p.seen_at], [him.sessions, him.classes, him.password, him.seen_at]); assert.ok(p.sessions.length <= 8); assert.doesNotMatch(JSON.stringify(p), /projector_|sealed/); assert.equal((await admin('/admin/people/professors/999999')).status, 404);
+    for (const b of [prof, people[20].b]) for (const [x, y] of [['/admin/history'], ['/admin/people/professors/1'], ['/admin/students/check', { roll: 'ZZ30QA02' }], ['/admin/students/add', { students: [] }], ['/admin/students/bulk', { ids: [1], act: 'off' }]]) assert.equal((await b(x, y)).status, 403);
+    await db.q('DELETE FROM classrooms WHERE id = $1', [room.id]); await db.q(`DELETE FROM students WHERE roll LIKE 'ZZ30%'`);
   });
   await t.test('the professor home page agrees with the class pages', async () => {
     await db.q(`UPDATE students SET program = 'B.Tech', branch = CASE WHEN roll = $1 THEN 'ECE' ELSE 'CSE' END WHERE roll IN (SELECT roll FROM roster WHERE classroom_id = $2)`, [rolls[20], room.id]); assert.match((await ok(prof('/classrooms/' + room.id))).batch, /^B\.Tech CSE \+ ECE/);
@@ -335,7 +359,7 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     const seen = await ok(prof(`/classrooms/${room.id}/students/${p.roll}`)); assert.deepEqual([seen.roll, seen.joined, Array.isArray(seen.sessions)], [p.roll, true, true]);
     assert.equal((await other(`/classrooms/${room.id}/students/${p.roll}`)).status, 404); assert.equal((await p.b(`/classrooms/${room.id}/students/${p.roll}`)).status, 403);
     await ok(prof(at, {})); assert.equal((await ok(p.b('/me'))).user, null); assert.equal((await prof(at, {})).status, 404);
-    const log = (await ok(admin('/admin/resets'))).find(r => r.roll === p.roll); assert.deepEqual([log.status, log.by_professor, log.decided_by], ['approved', true, 'Prof One']);
+    const log = (await ok(admin('/admin/history'))).find(r => r.type === 'passkeys' && r.about.endsWith(p.roll)); assert.deepEqual([log.what, log.professor, log.by], ['Reset passkey', true, 'Prof One']);
     assert.equal((await signIn(browser(), mail(p.roll))).next, 'register');
   });
   await t.test('www leads to the one address that works, and nothing else does', async () => {

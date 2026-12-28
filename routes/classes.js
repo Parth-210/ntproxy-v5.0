@@ -5,7 +5,7 @@ const { need, projectorKey, lock, unlock } = require('../lib/auth');
 const { readClassList, write, ROLL, clean } = require('../lib/csv');
 const { ahead } = require('../lib/qr');
 const { addMinutes, addWhenLeft, minAttendance: min } = require('../lib/config');
-const { reset } = require('../lib/passkeys');
+const { reset } = require('../lib/passkeys'), note = require('../lib/note');
 const { blend } = require('../lib/batch');
 const S = require('../lib/sessions'), { counted } = S;
 const { dayTime, date } = require('../lib/time');
@@ -98,9 +98,13 @@ r.get('/classrooms/:id/students/:roll', prof, h(async req => {
   if (!s) fail(404, 'This student is not in this classroom.');
   return { ...s, sessions: await q(`SELECT s.id, s.name, s.started_at, a.present, a.source, a.marked_at FROM attendance a JOIN sessions s ON s.id = a.session_id WHERE a.roll = $2 AND s.classroom_id = $1 AND ${counted} ORDER BY s.started_at DESC`, [c.id, roll]) };
 }));
+// Kept in the admins' history when an admin did it. few: roll numbers, shortened when there are many.
+const told = (run, req, c, what, detail, gone) => note(run, req.user, 'classes', what, `${c.name}, ${c.professor}`, detail, gone ? null : 'classrooms=' + c.id);
+const few = l => l.slice(0, 20).join(', ') + (l.length > 20 ? ` and ${l.length - 20} more` : '');
 r.patch('/classrooms/:id', prof, h(async req => {
   const c = await S.classroom(req.user, id(req.params.id));
-  await q('UPDATE classrooms SET name = $2 WHERE id = $1', [c.id, text(req.body.name, 80, 'The classroom name')]);
+  const name = text(req.body.name, 80, 'The classroom name');
+  if (name !== c.name) await tx(async run => { await run('UPDATE classrooms SET name = $2 WHERE id = $1', [c.id, name]); await told(run, req, c, 'Renamed class', 'Now ' + name); });
   return { ok: true };
 }));
 // A new upload replaces the list. Lectures already held keep the list they had.
@@ -109,9 +113,10 @@ r.put('/classrooms/:id/students', prof, h(async req => {
   if (!students.length) fail(400, 'The new list has no students from the college list.');
   return tx(async run => {
     const was = new Set((await run('SELECT roll FROM roster WHERE classroom_id = $1', [c.id])).map(s => s.roll));
-    const removed = (await run('DELETE FROM roster WHERE classroom_id = $1 AND NOT roll = ANY($2) RETURNING roll', [c.id, students.map(s => s.roll)])).length;
+    const removed = (await run('DELETE FROM roster WHERE classroom_id = $1 AND NOT roll = ANY($2) RETURNING roll', [c.id, students.map(s => s.roll)])).map(s => s.roll), fresh = students.filter(s => !was.has(s.roll)).map(s => s.roll);
     await join(run, c.id, students);
-    return { added: students.filter(s => !was.has(s.roll)).length, removed };
+    if (fresh.length) await told(run, req, c, 'Added to class', few(fresh)); if (removed.length) await told(run, req, c, 'Removed from class', few(removed));
+    return { added: fresh.length, removed: removed.length };
   });
 }));
 // Also joins the lecture going on now, if there is one.
@@ -125,17 +130,17 @@ r.post('/classrooms/:id/students', prof, h(async req => {
   return tx(async run => {
     const was = new Set((await run('SELECT roll FROM roster WHERE classroom_id = $1', [c.id])).map(s => s.roll)), fresh = students.filter(s => !was.has(s.roll));
     if (was.size + fresh.length > MAX) fail(400, `A classroom can hold up to ${MAX} students.`);
-    await join(run, c.id, fresh);
+    await join(run, c.id, fresh); if (fresh.length) await told(run, req, c, 'Added to class', few(fresh.map(s => s.roll)));
     return { added: fresh.length, unknown: unknown.map(s => s.roll) };
   });
 }));
 r.post('/classrooms/:id/students/remove', prof, h(async req => {
   const c = await S.classroom(req.user, id(req.params.id));
-  return { removed: (await q('DELETE FROM roster WHERE classroom_id = $1 AND roll = ANY($2) RETURNING roll', [c.id, rolls(req.body.rolls).map(s => s.roll)])).length };
+  return tx(async run => { const l = (await run('DELETE FROM roster WHERE classroom_id = $1 AND roll = ANY($2) RETURNING roll', [c.id, rolls(req.body.rolls).map(s => s.roll)])).map(s => s.roll); if (l.length) await told(run, req, c, 'Removed from class', few(l)); return { removed: l.length }; });
 }));
 r.delete('/classrooms/:id/students/:roll', prof, h(async req => {
   const c = await S.classroom(req.user, id(req.params.id));
-  await q('DELETE FROM roster WHERE classroom_id = $1 AND roll = $2', [c.id, clean(req.params.roll)]);
+  await tx(async run => { const l = await run('DELETE FROM roster WHERE classroom_id = $1 AND roll = $2 RETURNING roll', [c.id, clean(req.params.roll)]); if (l.length) await told(run, req, c, 'Removed from class', l[0].roll); });
   return { ok: true };
 }));
 // Only for students on this professor's own list. Every reset is kept where admins see it.
@@ -152,11 +157,14 @@ r.post('/classrooms/:id/students/:roll/reset-passkey', need('professor'), h(asyn
 r.delete('/classrooms/:id', prof, h(async req => {
   const c = await S.classroom(req.user, id(req.params.id));
   if (await one('SELECT id FROM sessions WHERE classroom_id = $1 AND ended_at IS NULL', [c.id])) fail(409, 'End the session that is running first.');
-  const gone = await one('DELETE FROM classrooms WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM sessions WHERE classroom_id = $1) RETURNING id', [c.id]);
-  if (!gone) await q('UPDATE classrooms SET archived_at = now() WHERE id = $1', [c.id]);
-  return { deleted: !!gone };
+  // An admin only ever archives. An empty classroom is deleted when its own professor removes it.
+  return tx(async run => {
+    const [gone] = req.user.role === 'admin' ? [] : await run('DELETE FROM classrooms WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM sessions WHERE classroom_id = $1) RETURNING id', [c.id]);
+    if (!gone) { await run('UPDATE classrooms SET archived_at = now() WHERE id = $1', [c.id]); await told(run, req, c, 'Archived class'); }
+    return { deleted: !!gone };
+  });
 }));
-r.post('/classrooms/:id/restore', prof, h(async req => { const c = await S.classroom(req.user, id(req.params.id)); await q('UPDATE classrooms SET archived_at = NULL WHERE id = $1', [c.id]); return { ok: true }; }));
+r.post('/classrooms/:id/restore', prof, h(async req => { const c = await S.classroom(req.user, id(req.params.id)); await tx(async run => { await run('UPDATE classrooms SET archived_at = NULL WHERE id = $1', [c.id]); await told(run, req, c, 'Restored class'); }); return { ok: true }; }));
 
 /* Lectures */
 r.post('/classrooms/:id/start', need('professor', 'projector'), h(async req => {
@@ -270,6 +278,7 @@ r.post('/sessions/:id/end', screen, h(async req => {
 r.patch('/sessions/:id', screen, h(async req => {
   const s = await S.open(req.user, uuid(req.params.id));
   await q('UPDATE sessions SET name = $2 WHERE id = $1', [s.id, String(req.body.name || '').trim() ? text(req.body.name, 80, 'The session name') : null]);
+  await note(q, req.user, 'sessions', 'Renamed session', `${s.class_name}, ${dayTime(s.started_at)}`, String(req.body.name || '').trim() ? 'Now ' + req.body.name.trim() : 'Name removed', 'lectures=' + s.id);
   return { ok: true };
 }));
 // Only a lecture nobody was marked in, such as the wrong classroom opened.

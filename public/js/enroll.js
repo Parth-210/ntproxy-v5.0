@@ -28,6 +28,20 @@ const Enroll = (() => {
     if (is(255, 254)) return as('utf-16le'); if (is(254, 255)) return as('utf-16be'); try { return as('utf-8', true); } catch { return as('windows-1252'); }
   }
 
+  // The place to drop a CSV file, or to choose one. use gets its text and its name.
+  function dropper(title, text, use, err) {
+    const pick = el('input', { type: 'file', accept: '.csv,text/csv,text/plain', hidden: true }), btn = el('button.btn.soft', { type: 'button', onclick: () => pick.click() }, 'Choose file');
+    const area = el('div.drop', el('span.badge', { svg: 'down' }), el('p', el('b', title)), el('p.mut', text), btn, pick);
+    const read = async f => {
+      err.textContent = ''; if (!f) return;
+      if (f.size > 900000 && !/\.xls/i.test(f.name)) { err.textContent = 'This file is too large to be a class list.'; return; }
+      const free = NT.spin(btn); try { await use(await words(f), f.name); } catch (x) { err.textContent = x.message; } finally { free(); }
+    };
+    pick.onchange = () => { read(pick.files[0]); pick.value = ''; };
+    area.ondragover = e => { e.preventDefault(); area.classList.add('over'); }; area.ondragleave = () => area.classList.remove('over'); area.ondrop = e => { e.preventDefault(); area.classList.remove('over'); read(e.dataTransfer.files[0]); };
+    return area;
+  }
+
   async function open(c) {
     let how = 'csv', step = 1, got = null, drop = false; const picked = new Set(); let college = null;
     const box = el('div.enroll'), err = el('p.err', { role: 'alert' }), here = new Set(c.students.map(s => s.roll));
@@ -49,15 +63,7 @@ const Enroll = (() => {
           bad.length ? el('details.bad', el('summary', `${many(bad.length, 'row')} will be left out`), el('ul', bad.slice(0, 200).map(b => el('li', el('b', b.v), ' ', b.why))), got.unknown.length ? el('p', 'Check these roll numbers.') : '') : '',
           ...(add.length ? review(add) : []), gone.length ? el('label.check', sweep, el('span', `Also remove the ${many(gone.length, 'student')} here who ${gone.length === 1 ? 'is' : 'are'} not in this file`)) : '', err); return done();
       }
-      const pick = el('input', { type: 'file', accept: '.csv,text/csv,text/plain', hidden: true }), btn = el('button.btn.soft', { type: 'button', onclick: () => pick.click() }, 'Choose file');
-      const area = el('div.drop', el('span.badge', { svg: 'down' }), el('p', el('b', matchMedia('(max-width:860px)').matches ? 'Choose your class list' : 'Drop your class list here')), el('p.mut', 'Use the student sheet you get for this subject, saved as a CSV. Every roll number is checked against the college list before anything is added.'), btn, pick);
-      const read = async f => {
-        err.textContent = ''; if (!f) return;
-        if (f.size > 900000 && !/\.xls/i.test(f.name)) { err.textContent = 'This file is too large to be a class list.'; return; }
-        const free = NT.spin(btn); try { got = { ...(await api('/class-list/check', { body: { csv: await words(f) } })), file: f.name }; paint(); } catch (x) { err.textContent = x.message; } finally { free(); }
-      };
-      pick.onchange = () => { read(pick.files[0]); pick.value = ''; };
-      area.ondragover = e => { e.preventDefault(); area.classList.add('over'); }; area.ondragleave = () => area.classList.remove('over'); area.ondrop = e => { e.preventDefault(); area.classList.remove('over'); read(e.dataTransfer.files[0]); };
+      const area = dropper(matchMedia('(max-width:860px)').matches ? 'Choose your class list' : 'Drop your class list here', 'Use the student sheet you get for this subject, saved as a CSV. Every roll number is checked against the college list before anything is added.', async (text, name) => { got = { ...(await api('/class-list/check', { body: { csv: text } })), file: name }; paint(); }, err);
       box.replaceChildren(seg, el('p.best', BEST), area, howTo(), err); label('Add students', false);
     }
 
@@ -95,5 +101,5 @@ const Enroll = (() => {
     if (r) toast(r.removed ? `${many(r.added, 'student')} added, ${r.removed} removed` : `${many(r.added, 'student')} added`);
     return r;
   }
-  return { open, range, howTo, BEST };
+  return { open, range, howTo, dropper, BEST };
 })();
