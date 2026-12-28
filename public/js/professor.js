@@ -156,7 +156,7 @@
     else follow(12000, anew); // a session started in the classroom, a new passkey, or a change made in another tab
   }
   // This may be the professor's own device, so the QR never opens here without asking.
-  const askScreen = (yes, run) => ask('Heads up!', el('div', el('p.headsup', { svg: 'screen' }, el('span', el('b', `The QR code opens on this ${phone.matches ? 'phone' : 'screen'}.`), phone.matches ? ' It is too small for a whole class to scan.' : ' So this screen should be the one on the projector.')), el('p.mut', phone.matches ? `For the projector, open ${location.host}/projector on the classroom PC and type your projector password.` : `Is the class looking at another computer? Go back, and open ${location.host}/projector on that one.`)), [{ text: 'Go back', kind: 'soft' }, { text: yes, run }]);
+  const askScreen = (yes, run) => ask('Heads up!', el('div', el('p.headsup', { svg: 'screen' }, el('span', el('b', `The QR code opens on this ${phone.matches ? 'phone' : 'screen'}.`), phone.matches ? ' It is too small for a whole class to scan.' : ' So this screen should be the one on the projector.')), el('p.mut', phone.matches ? `It works for a few students at a time, up close. For the whole class, open ${location.host}/projector on the classroom PC and type your projector password.` : `Is the class looking at another computer? Go back, and open ${location.host}/projector on that one.`)), [{ text: 'Go back', kind: 'soft' }, { text: yes, run }]);
   const begin = async c => { const r = await askScreen('Start session here', () => api(`/classrooms/${c.id}/start`, { method: 'POST' })); if (r) toScreen(r.session); };
   const howTo = c => el('div.how', el('h2', 'Start your first session'), el('p.mut', 'Your sessions and downloads appear here afterwards.'), el('ol',
     el('li' + (c.students.length ? '.done-step' : ''), el('b', 'Add your students'), c.students.length ? el('p.mut', many(c.students.length, 'student') + ' added') : el('button.link', { onclick: () => add(c) }, 'Add students')),
@@ -203,7 +203,7 @@
     const away = el('button', { onclick: async () => { if (await ask('Archive this session?', 'It stops counting for every student. Nothing is deleted, and you can restore it here at any time.', [{ text: 'Cancel', kind: 'soft' }, { text: 'Archive', value: true }])) turn(false); } }, { svg: 'box' }, 'Archive this session');
     bar.append(slot, t.search);
     main.replaceChildren(phone.matches ? navbar('#class=' + s.classroom, s.class, title, !live && el('a.pillbtn', { href: `/api/sessions/${id}/csv`, download: true, 'aria-label': 'Download this session' }, { svg: 'down' }, 'Download')) : el('a.link.back', { href: '#class=' + s.classroom }, { svg: 'left' }, s.class), el('div.title', el('div', el('h1', live ? title : nameSession(s, el('span', title), route)), el('p.mut', live ? [dot(), ` Started ${time(s.started_at)}`] : phone.matches ? `${day(s.started_at)}, ${time(s.started_at)} to ${time(s.ended_at)}` : `${day(s.started_at)}, started ${time(s.started_at)}, ended ${time(s.ended_at)}`)),
-      el('div.tools', live ? [el('button.btn.warn', { onclick: () => end(s) }, 'End session'), el('button.btn', { onclick: async () => { if (await askScreen('Show QR here', () => true)) toScreen(id); } }, { svg: 'screen' }, 'Show QR here')] : !phone.matches && download(`/api/sessions/${id}/csv`, 'Download this session', 'Opens in Excel'))), note, bar, ...t.body,
+      el('div.tools', live ? [el('button.btn.warn', { onclick: () => end(s) }, 'End session'), el('button.btn', { onclick: async () => { if (phone.matches || await askScreen('Show QR here', () => true)) toScreen(id); } }, { svg: 'screen' }, 'Show QR here')] : !phone.matches && download(`/api/sessions/${id}/csv`, 'Download this session', 'Opens in Excel'))), note, bar, ...t.body,
     el('div.under', el('button', { onclick: () => history(id) }, { svg: 'clock' }, 'See every change'), away));
     fill();
     // While it runs, this follows the classroom screen.
@@ -263,7 +263,7 @@
   // for 4 hours, the longest a session runs, or until Show is pressed.
   const covered = () => { const c = NT.saved('nt-cover'); return Number(c) > Date.now() ? 'Covered because you started a session on this screen.' : ''; };
   const cover = v => { NT.saved('nt-cover', v); paintPc(); };
-  const toScreen = id => { cover(String(Date.now() + 4 * 3600e3)); location.assign('/projector#' + id); };
+  const toScreen = id => { if (!phone.matches) cover(String(Date.now() + 4 * 3600e3)); location.assign('/projector#' + id); };
   // Set as text, exactly as it was typed.
   const secret = n => { const hid = covered(); n.textContent = hid ? '••••••••' : pc.password; if (hid) n.setAttribute('aria-label', 'Hidden'); return n; };
   function paintPc() {

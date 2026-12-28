@@ -4,6 +4,11 @@
   // same screen opened from the professor's own sign-in.
   const own = /^#[0-9a-f-]{36}$/i.test(location.hash) ? location.hash.slice(1) : null;
   NT.useScreen(!own);
+  // On the professor's own phone there is no keyboard: only the QR, the count and the time. Marking by hand is on their page.
+  const pocket = own && matchMedia('(max-width:700px),(max-height:500px)').matches; if (pocket) {
+    document.documentElement.classList.add('pocket'); $('#end').after(el('a.btn', { id: 'by-hand', href: '/professor#lecture=' + own }, 'Mark by hand'));
+    $('.tiles').after(el('p', { id: 'near' }, 'Turn up the brightness, and let students scan it from close by.'));
+  }
   let L = null, timer; // the lecture on screen, and the time until this PC signs itself out
   const show = id => { clearTimeout(timer); document.body.dataset.on = id; document.querySelectorAll('body>section').forEach(s => { s.hidden = s.id !== id; if (s.id === id) $('#boot')?.remove(); }); };
 
