@@ -16,13 +16,14 @@
   // One of these words instead of an email opens an example with made-up people. Nothing in it reaches the server.
   const EXAMPLES = { student: 'student', prof: 'professor', professor: 'professor', projector: 'projector', admin: 'admin' };
   function email(value = '', note = '') {
-    const e = err(note), input = el('input', { type: 'email', autocomplete: 'email', autocapitalize: 'off', spellcheck: 'false', placeholder: phone ? 'yourroll@iiitsurat.ac.in' : 'name@iiitsurat.ac.in', 'aria-label': 'College email', required: true }), go = el('button.go', { 'aria-label': 'Continue', svg: 'right' });
+    const e = err(note), input = el('input', { type: 'email', autocomplete: 'email', autocapitalize: 'off', spellcheck: 'false', placeholder: phone ? 'Roll number or email' : 'name@iiitsurat.ac.in', 'aria-label': phone ? 'Roll number or email' : 'College email', required: true }), go = el('button.go', { 'aria-label': 'Continue', svg: 'right' });
     input.value = value;
     put(logo(96), el('h1', 'NTProxy'), trust(), el('form', { novalidate: true, onsubmit: ev => { ev.preventDefault(); run(go, e, async () => {
       let v = input.value.replace(/\s/g, '').toLowerCase(); if (EXAMPLES.hasOwnProperty(v)) { try { sessionStorage.removeItem('nt-demo'); } catch {} return location.assign('/demo/' + EXAMPLES[v]); }
       if (v && !v.includes('@')) v += '@iiitsurat.ac.in';
+      if (!v && phone) throw new Error('Type your roll number.');
       const c = sent(); if (c?.email === v && Date.now() - c.at < CodeStep.WAIT) return code(c); // came back within the wait: that code still works
-      try { const r = await send(v); r.next === 'passkey' ? returning(v, r.asked) : code(r); } catch (x) { if (x.code === 'phone') return location.assign('/student'); if (x.code === 'browser') return put(Help.browser()); if (x.code === 'unknown' && phone) x.message = "This email isn't on the college list. Use your roll number, like ui24cs01@iiitsurat.ac.in. Still stuck? Tap Report a problem below."; throw x; }
+      try { const r = await send(v); r.next === 'passkey' ? returning(v, r.asked) : code(r); } catch (x) { if (x.code === 'phone') return location.assign('/student'); if (x.code === 'browser') return put(Help.browser()); if (x.code === 'unknown' && phone) x.message = "That isn't on the college list. Type just your roll number, like ui24cs01. Still stuck? Tap Report a problem below."; throw x; }
     }); } }, el('div.pill.panel', input, go)), !phone && el('p', { style: 'margin-top:1.1rem;font-weight:500' }, 'For professors'), e, !phone && el('a.btn.soft', { href: '/projector', style: 'margin-top:2.5rem' }, 'Projector login'));
   }
   function code(c) {
@@ -48,7 +49,7 @@
     const e = err(), b = el('button.btn.wide', 'Set up passkey'), lock = el('p.err', { role: 'status', hidden: true, style: 'margin-top:.9rem' }, Passkey.works() ? 'No screen lock or biometrics found. Set one up in phone settings.' : '');
     b.onclick = async () => stuck(await run(b, e, async () => {
       try { await Passkey.create(); }
-      catch (x) { if (x.code === 'has-passkey') return returning(); if ([401, 403].includes(x.status)) return email('', 'Enter your email once more to finish.'); Passkey.prepareCreate(); throw x; } // saved after all, or signed out meanwhile
+      catch (x) { if (x.code === 'has-passkey') return returning(); if ([401, 403].includes(x.status)) return email('', 'Type your roll number once more to finish.'); Passkey.prepareCreate(); throw x; } // saved after all, or signed out meanwhile
       mine(); install();
     }));
     put(round('finger'), el('h1', 'Set up passkey'), el('p.sub', 'Sign in with your fingerprint, face or screen lock from now on. No more codes.'), b, lock, e); const stuck = helped(e, () => [Help.passkey(), el('p.sub', Help.hand)]);
