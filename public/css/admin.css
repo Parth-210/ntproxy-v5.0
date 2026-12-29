@@ -20,9 +20,9 @@
 /* A row is a name, a quiet line under it, and what matters most at the right */
 #main .cards{margin-top:.6rem;overflow:visible}#main .cards tbody tr{position:relative;gap:.1rem .8rem;padding:.8rem 0;border-radius:0;background:none;border-bottom:1px solid var(--line)}#main .cards tbody tr:last-child{border-bottom:0}#main .cards tbody tr:active{background:var(--alt)}
 #main .cards tbody th{flex:1 1 100%;font-size:1.0625rem;line-height:1.35}#main .cards tbody th button{min-height:0;line-height:1.35}#main .cards tbody td{font-size:.9375rem;color:var(--mut);line-height:1.5}#main .cards td[data-h]:before{margin-right:.3rem}#main .cards td.c-email{margin-left:0}#main .cards .c-passkey .chip{font-size:.75rem;line-height:1.3rem;min-height:0;padding:0 .5rem}
-#main .cards :is(.c-roll-number,.c-professor,.c-branch,.c-started,.c-asked,.c-about,.c-reason-or-details,.c-by,.c-when,.c-attendance,.c-passkey,.c-marked-by):before{content:none}
+#main .cards :is(.c-roll-number,.c-professor,.c-branch,.c-started,.c-asked,.c-about,.c-details,.c-by,.c-when,.c-attendance,.c-passkey,.c-marked-by):before{content:none}
 #main .cards .c-name{order:-1;flex:1 1 100%;font-size:1.0625rem;font-weight:600;color:var(--ink);line-height:1.35}#main .cards tr:has(td.c-name) th{flex:none;font-size:.9375rem;line-height:1.5;color:var(--mut)}#main .cards tr:has(td.c-name) th button{font-weight:400;line-height:1.5}
-#main .cards tr:has(.c-branch) .c-classes{display:none}#main .cards :is(.c-batch,.c-projector-password,.c-marked-at,.c-times-so-far){display:none}#main .cards :is(.c-about,.c-reason-or-details){flex:1 1 100%}#main .cards .c-about{color:var(--ink)}
+#main .cards tr:has(.c-branch) .c-classes{display:none}#main .cards :is(.c-batch,.c-projector-password,.c-marked-at,.c-times-so-far){display:none}#main .cards :is(.c-about,.c-details){flex:1 1 100%}#main .cards .c-about{color:var(--ink)}
 /* The figure at the right, clear of the text */
 #main .cards tr:has(>.c-attendance){padding-right:4.4rem}#main .cards td.c-attendance{position:absolute;right:0;top:50%;transform:translateY(-50%);margin:0;font-size:1.0625rem;font-weight:600;color:var(--ink)}#main .cards .c-attendance .pct>span:last-child{min-width:0}#main .cards .c-attendance>.mut{font-size:.875rem;font-weight:400}
 #main .cards tr:has(>.c-present) .c-attendance{top:50%}

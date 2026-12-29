@@ -203,7 +203,7 @@
       if (focus) main.querySelector(`[data-k="${CSS.escape(focus)}"]`)?.focus();
       // It counts if anyone was present, unless someone decided otherwise.
       const counts = s.counts ?? n > 0, d = s.decided, say = (head, text, btn) => el('div.livebar.ask', el('i', { svg: 'box' }), el('div', el('b', head), el('p', text)), el('span.grow'), el('button.btn', { onclick: e => turn(true, e.currentTarget) }, btn)); away.hidden = live || !counts;
-      note.replaceChildren(live || counts ? '' : d ? say('This session is archived', `It does not count for anyone. Archived by ${d.by}, ${when(d.at)}.${d.reason ? ' Reason: ' + d.reason : ''}`, 'Restore') : say('Nobody was present', 'So this session does not count for anyone.', 'Count it anyway'));
+      note.replaceChildren(live || counts ? '' : d ? say('This session is archived', `It does not count for anyone. Archived ${when(d.at)}.`, 'Restore') : say('Nobody was present', 'So this session does not count for anyone.', 'Count it anyway'));
     }
     const turn = async (on, b) => { const free = b ? spin(b) : () => {}; try { await api(`/sessions/${id}/counts`, { body: { counts: on } }); toast(on ? 'This session counts for everyone' : 'Session archived', on ? null : { text: 'Undo', run: () => turn(true) }); await route(); } catch (x) { toast(x.message); free(); } };
     const away = el('button', { onclick: async () => { if (await ask('Archive this session?', 'It stops counting for every student. Nothing is deleted, and you can restore it here at any time.', [{ text: 'Cancel', kind: 'soft' }, { text: 'Archive', value: true }])) turn(false); } }, { svg: 'box' }, 'Archive this session');
@@ -221,7 +221,7 @@
   }
   async function history(id) {
     const h = await api(`/sessions/${id}/history`).catch(x => { toast(x.message); });
-    if (h) ask('Every change to this session', el('div.scroll', { style: 'max-height:55vh;overflow:auto;margin-top:1rem' }, h.length ? h.map(x => el('p', { style: 'padding:.5rem 0;border-bottom:1px solid var(--line)' }, x.roll ? [el('b', `${x.name} (${x.roll})`), ': ', x.undo ? 'last mark undone' : x.present ? 'present' : 'absent'] : el('b', x.counts ? 'Session restored' : 'Session archived'), el('br'), el('span.mut', `${when(x.at)}, ${x.source === 'scan' ? 'scanned by the student' : x.source === 'admin' ? `changed by ${x.by}${x.reason && x.reason !== 'No reason given' ? '. Reason: ' + x.reason : ''}` : `by ${x.by}${x.on_projector ? ' on the projector' : ''}`}`))) : 'Nothing was marked.'), [{ text: 'Close' }]);
+    if (h) ask('Every change to this session', el('div.scroll', { style: 'max-height:55vh;overflow:auto;margin-top:1rem' }, h.length ? h.map(x => el('p', { style: 'padding:.5rem 0;border-bottom:1px solid var(--line)' }, x.roll ? [el('b', `${x.name} (${x.roll})`), ': ', x.undo ? 'last mark undone' : x.present ? 'present' : 'absent'] : el('b', x.counts ? 'Session restored' : 'Session archived'), el('br'), el('span.mut', `${when(x.at)}, ${x.source === 'scan' ? 'scanned by the student' : x.source === 'admin' ? 'changed' : `by ${x.by}${x.on_projector ? ' on the projector' : ''}`}`))) : 'Nothing was marked.'), [{ text: 'Close' }]);
   }
 
   /* Create a class, then add its students */

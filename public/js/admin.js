@@ -23,7 +23,7 @@
       const o = await api('/admin/overview'), cell = (n, t, to) => el('a', { href: '#' + to }, el('b.num', n), el('span.mut', t));
       page('Overview', when(Date.now(), { weekday: 'long', day: 'numeric', month: 'long' }), null,
         o.reports ? el('div.livebar.ask', el('i', { svg: 'flag' }), el('div', el('b', `${o.reports} ${o.reports === 1 ? 'problem' : 'problems'} reported`), el('p', 'Written by students and professors.')), el('span.grow'), el('a.btn', { href: '#reports' }, 'Read')) : '',
-        Asks(o.asks, { named: true, reason: true, done: () => route() }),
+        Asks(o.asks, { named: true, done: () => route() }),
         ...o.live.map(s => el('div.livebar', el('i.dot.on'), el('div', el('b', s.class), el('p', `${s.professor}, ${s.present} of ${s.total} present`)), el('span.grow'), el('a.btn.soft', { href: '#lectures=' + s.id }, 'View'))),
         ...(o.waiting.length ? [el('h2.sec', `Waiting for a passkey reset (${o.waiting.length})`), el('p.mut', 'These students cannot sign in on a new phone until you decide.'), ...table(o.waiting, [['Student', r => r.name], ['Roll number', r => r.roll], ['Asked', r => when(r.created_at)], ['Times so far', r => r.asked, 1], ['', r => el('span.two', el('button.btn.small', { onclick: () => decide(r, true) }, 'Approve'), el('button.btn.soft.small', { onclick: () => decide(r, false) }, 'Reject')), 1]], r => r.name, r => { location.hash = 'students=' + r.student; }).body] : []),
         el('div.stats', cell(o.students, 'Students', 'students'), cell(o.professors, 'Professors', 'professors'), cell(o.classrooms, 'Classrooms', 'classrooms?status=active'), cell(o.lectures, 'Sessions', 'lectures')),
@@ -69,9 +69,9 @@
     async history() {
       const l = await api('/admin/history'), TYPE = [['attendance', 'Attendance'], ['sessions', 'Sessions'], ['passkeys', 'Passkey resets'], ['classes', 'Classes'], ['people', 'People']];
       const t = List.make({ page: 'history', one: 'change', rows: l, find: c => `${c.by} ${c.what} ${c.about} ${c.detail || ''}`, place: 'Search name, roll number or class', open: c => { if (c.link) location.hash = c.link; },
-        cols: [['What', c => c.what, 0, c => c.what, 'nw'], ['About', c => c.about], ['Reason or details', c => c.detail || ''], ['By', c => [c.by, c.professor ? el('span.mut', ', professor') : ''], 0, c => c.by], ['When', c => when(c.at), 0, c => +new Date(c.at), 'nw']],
+        cols: [['What', c => c.what, 0, c => c.what, 'nw'], ['About', c => c.about], ['Details', c => c.detail || ''], ['By', c => [c.by, c.professor ? el('span.mut', ', professor') : ''], 0, c => c.by], ['When', c => when(c.at), 0, c => +new Date(c.at), 'nw']],
         filters: [{ key: 'type', any: 'All changes', of: c => c.type, options: TYPE }, dates(c => c.at), { key: 'by', any: 'By anyone', of: c => c.by, options: v => v }],
-        sheet: [['When', c => when(c.at)], ['By', c => c.by], ['What', c => c.what], ['About', c => c.about], ['Reason or details', c => c.detail]], empty: nothing('edit', 'Nothing yet', 'Whatever an admin changes, and every passkey reset, is kept here for good.') });
+        sheet: [['When', c => when(c.at)], ['By', c => c.by], ['What', c => c.what], ['About', c => c.about], ['Details', c => c.detail]], empty: nothing('edit', 'Nothing yet', 'Whatever an admin changes, and every passkey reset, is kept here for good.') });
       page('History', t.count, [t.save], ...t.body);
     }
   };
@@ -105,22 +105,19 @@
   /* A lecture marked on paper: its day and time, and the roll numbers of everyone who was there */
   async function past(c) {
     const names = new Map(c.students.map(s => [s.roll, s.name])), session = crypto.randomUUID(), today = new Date(Date.now() + 5.5 * 36e5).toISOString().slice(0, 10);
-    const day = el('input.field', { type: 'date', max: today }), time = el('input.field', { type: 'time' }), who = el('textarea.field', { rows: 6, placeholder: 'UI24CS01, UI24CS02, ...', spellcheck: 'false', style: 'resize:vertical' }), why = el('input.field', { maxlength: 200, value: 'From the paper sheet' }), sum = el('p.mut', { style: 'margin-top:.6rem', 'aria-live': 'polite' }), bad = err();
+    const day = el('input.field', { type: 'date', max: today }), time = el('input.field', { type: 'time' }), who = el('textarea.field', { rows: 6, placeholder: 'UI24CS01, UI24CS02, ...', spellcheck: 'false', style: 'resize:vertical' }), sum = el('p.mut', { style: 'margin-top:.6rem', 'aria-live': 'polite' }), bad = err();
     const read = () => [...new Set(who.value.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean))];
     const tell = () => {
       const l = read(), odd = l.filter(r => !names.has(r)), n = l.length - odd.length, also = day.value ? c.sessions.filter(s => new Date(+new Date(s.started_at) + 5.5 * 36e5).toISOString().slice(0, 10) === day.value).length : 0;
       sum.textContent = [l.length ? `${n} present, ${names.size - n} absent.` : 'Everyone you leave out is marked absent.', odd.length ? `Not in this class: ${odd.slice(0, 5).join(', ')}${odd.length > 5 ? ` and ${odd.length - 5} more` : ''}.` : '', also ? `This class already has ${also === 1 ? 'a session' : also + ' sessions'} on that day.` : ''].filter(Boolean).join(' ');
     };
-    who.oninput = day.oninput = time.oninput = () => { tell(); bad.textContent = ''; }; tell(); const lab = (t, x) => el('label.lab', { style: 'margin-top:.9rem;flex:1' }, t, x);
-    const r = await ask('Add past session', el('div', el('p.mut', { style: 'margin-top:.6rem' }, `For a lecture marked on paper. ${c.professor} will see it, your name and the reason.`), el('div', { style: 'display:flex;gap:.8rem' }, lab('Date', day), lab('Time', time)), lab('Roll numbers of everyone present', who), sum, lab('Reason', why), bad),
-      [{ text: 'Cancel', kind: 'soft' }, { text: 'Save session', run: () => api(`/classrooms/${c.id}/past`, { body: { id: session, date: day.value, time: time.value, present: read(), reason: why.value } }) }]);
+    who.oninput = day.oninput = time.oninput = () => { tell(); bad.textContent = ''; }; tell(); const lab = (t, x) => el('label.lab', { style: 'margin-top:.9rem;flex:1 1 9.5rem;min-width:0' }, t, x);
+    const r = await ask('Add past session', el('div', el('p.mut', { style: 'margin-top:.6rem' }, 'For a lecture marked on paper.'), el('div', { style: 'display:flex;flex-wrap:wrap;gap:0 .8rem' }, lab('Date', day), lab('Time', time)), lab('Roll numbers of everyone present', who), sum, bad),
+      [{ text: 'Cancel', kind: 'soft' }, { text: 'Save session', run: () => api(`/classrooms/${c.id}/past`, { body: { id: session, date: day.value, time: time.value, present: read() } }) }]);
     if (r?.session) { toast('Session saved'); location.hash = 'lectures=' + r.session; }
   }
   async function lecture(id) {
     const s = await api('/sessions/' + id); let at = new Map(s.marks.map(([r, p, by]) => [r, { p, by }]));
-    // Archiving a session changes it for everyone, so that asks for a reason, which the professor sees.
-    const because = (title, text, btn, run) => { const why = el('input.field', { maxlength: 200, placeholder: 'Reason', 'aria-label': 'Reason', style: 'margin-top:1rem' });
-      return ask(title, el('div', el('p.mut', { style: 'margin-top:.6rem' }, `${text}${s.professor} will see this change, your name and the reason.`), why, err()), [{ text: 'Cancel', kind: 'soft' }, { text: btn, run: () => run(why.value) }]); };
     // One tap marks a student, and the same button takes it back. Only that row changes, so the list stays where it is.
     const sum = () => `${s.professor}, ${when(s.started_at)}. ${[...at.values()].filter(m => m.p).length} of ${s.students.length} present.`;
     const change = async (x, b) => {
@@ -129,8 +126,13 @@
       free(); b.textContent = to ? 'Mark absent' : 'Mark present'; row.querySelector('.c-status').replaceChildren(chip(to ? 'Present' : 'Absent', to ? 'ok' : 'no')); row.querySelector('.c-marked-by').textContent = BY.a; const p = main.querySelector('.title p.mut'); if (p) p.textContent = sum(); toast(`${x.name} marked ${to ? 'present' : 'absent'}`);
     };
     const here = [...at.values()].filter(m => m.p).length, counts = !!s.ended_at && (s.counts ?? here > 0), d = s.decided;
-    const turn = async () => { if (await because(counts ? 'Archive this session?' : 'Count this session?', counts ? 'It stops counting for every student. Nothing is deleted, and you can restore it. ' : 'It counts for every student. ', counts ? 'Archive' : d ? 'Restore' : 'Count it', reason => api(`/sessions/${id}/counts`, { body: { counts: !counts, reason } }))) { toast(counts ? 'Session archived' : 'This session counts for everyone'); route(); } };
-    const note = !s.ended_at || counts ? '' : el('div.livebar.ask', el('i', { svg: 'box' }), el('div', el('b', d ? 'This session is archived' : 'Nobody was present'), el('p', d ? `It does not count for anyone. Archived by ${d.by}, ${when(d.at)}.${d.reason ? ' Reason: ' + d.reason : ''}` : 'So this session does not count for anyone.')), el('span.grow'), el('button.btn', { onclick: turn }, d ? 'Restore' : 'Count it anyway'));
+    const turn = async e => {
+      const b = e.currentTarget, put = () => api(`/sessions/${id}/counts`, { body: { counts: !counts } }).then(() => true);
+      if (counts) { if (!await ask('Archive this session?', 'It stops counting for every student. Nothing is deleted, and you can restore it.', [{ text: 'Cancel', kind: 'soft' }, { text: 'Archive', run: put }])) return; }
+      else { const free = NT.spin(b); try { await put(); } catch (x) { free(); return toast(x.message); } }
+      toast(counts ? 'Session archived' : 'This session counts for everyone'); route();
+    };
+    const note = !s.ended_at || counts ? '' : el('div.livebar.ask', el('i', { svg: 'box' }), el('div', el('b', d ? 'This session is archived' : 'Nobody was present'), el('p', d ? `It does not count for anyone. Archived ${when(d.at)}.` : 'So this session does not count for anyone.')), el('span.grow'), el('button.btn', { onclick: turn }, d ? 'Restore' : 'Count it anyway'));
     const t = table(s.students, [['Roll number', x => x.roll, 0, x => x.roll], ['Name', x => x.name, 0, x => x.name], ['Status', x => chip(at.get(x.roll)?.p ? 'Present' : 'Absent', at.get(x.roll)?.p ? 'ok' : 'no'), 0, x => (at.get(x.roll)?.p ? 0 : 1)], ['Marked by', x => BY[at.get(x.roll)?.by] || ''], ['', x => el('button.btn.soft.small.lg-btn', { onclick: e => change(x, e.currentTarget) }, at.get(x.roll)?.p ? 'Mark absent' : 'Mark present'), 1]], x => x.roll + ' ' + x.name, null, null, 'Search students');
     page.back = back('#lectures', 'Sessions'); page(s.class, sum(), [counts && el('button.btn.soft.late', { onclick: turn }, 'Archive session'), el('a.btn.soft', { href: '#classrooms=' + s.classroom }, 'Classroom'), el('a.btn.soft', { href: `/api/sessions/${id}/csv`, download: true }, 'Download')], note, el('div.filters', t.q), t.body);
   }

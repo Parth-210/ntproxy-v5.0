@@ -207,15 +207,16 @@ r.post('/classrooms/:id/past', prof, h(async req => {
 const marksOf = async s => (await q('SELECT roll, present, source FROM attendance WHERE session_id = $1 AND source IS NOT NULL ORDER BY marked_at DESC, roll', [s])).map(a => [a.roll, a.present ? 1 : 0, a.source[0]]);
 // Who made an entry in one of the two histories.
 const BYWHOM = `LEFT JOIN professors p ON l.source = 'professor' AND p.id = l.actor_id LEFT JOIN admins d ON l.source = 'admin' AND d.id = l.actor_id`;
-const turns = s => q(`SELECT l.counts, l.source, l.reason, l.at, COALESCE(p.name, d.name) AS by FROM session_log l ${BYWHOM} WHERE l.session_id = $1 ORDER BY l.id DESC`, [s]);
+const turns = async (s, user) => plain(await q(`SELECT l.counts, l.source, l.reason, l.at, COALESCE(p.name, d.name) AS by FROM session_log l ${BYWHOM} WHERE l.session_id = $1 ORDER BY l.id DESC`, [s]), user);
 r.get('/sessions/:id', screen, h(async req => {
   const s = await S.open(req.user, uuid(req.params.id));
   return { id: s.id, name: s.name, nth: (await one('SELECT count(*)::int AS n FROM sessions WHERE classroom_id = $1 AND (started_at, id) <= (SELECT started_at, id FROM sessions WHERE id = $2)', [s.classroom_id, s.id])).n, class: s.class_name, classroom: s.classroom_id, professor: s.professor, started_at: s.started_at, ended_at: s.ended_at, now: Date.now(),
-    counts: s.counts, decided: s.counts === null ? null : (await turns(s.id))[0], students: await q('SELECT roll, name FROM attendance WHERE session_id = $1 ORDER BY roll', [s.id]), marks: await marksOf(s.id) };
+    counts: s.counts, decided: s.counts === null ? null : (await turns(s.id, req.user))[0], students: await q('SELECT roll, name FROM attendance WHERE session_id = $1 ORDER BY roll', [s.id]), marks: await marksOf(s.id) };
 }));
-// An admin's change to attendance always carries a reason, except one student marked by hand.
-const PLAIN = 'No reason given', because = req => { if (req.user.role !== 'admin') return null; const x = text(req.body.reason, 200, 'The reason'); return x.length < 3 ? fail(400, 'Write a short reason. The professor will see it.') : x; };
-// Takes a whole session out of everyone's attendance, or puts it back. Nothing is deleted.
+// The database keeps a reason with every change by an admin. The page asks for none, so it says that.
+const PLAIN = 'No reason given', because = req => (req.user.role === 'admin' ? text(req.body.reason || PLAIN, 200, 'The reason') : null);
+// A professor sees what was changed and when, but not which admin did it.
+const plain = (l, user) => l.map(x => ({ ...x, reason: x.reason === PLAIN ? null : x.reason, by: x.source === 'admin' && user.role !== 'admin' ? null : x.by }));
 r.post('/sessions/:id/counts', prof, h(async req => {
   const s = await S.open(req.user, uuid(req.params.id)), on = req.body.counts, reason = because(req);
   if (typeof on !== 'boolean') fail(400, 'Choose whether this session counts.');
@@ -240,7 +241,7 @@ r.post('/sessions/:id/marks', screen, h(async req => {
   if (!Array.isArray(marks) || !marks.length || marks.length > 500) fail(400, 'Send 1 to 500 marks.');
   const s = await S.open(req.user, uuid(req.params.id));
   for (const m of marks) { uuid(m?.id); if (m.undoes) uuid(m.undoes); if (typeof m.roll !== 'string' || typeof m.present !== 'boolean') fail(400, 'A mark is incomplete.'); }
-  const saved = await S.saveMarks(s.id, marks, { source: req.user.role, id: req.user.id, projector: req.user.kind === 'projector', reason: req.user.role === 'admin' ? text(req.body.reason || PLAIN, 200, 'The reason') : null });
+  const saved = await S.saveMarks(s.id, marks, { source: req.user.role, id: req.user.id, projector: req.user.kind === 'projector', reason: because(req) });
   const found = new Set(saved.map(m => m.roll));
   return { marks: await marksOf(s.id), missing: marks.filter(m => !found.has(m.roll)).map(m => m.roll) };
 }));
@@ -311,7 +312,7 @@ r.get('/sessions/:id/history', prof, h(async req => {
   const marks = await q(`SELECT l.roll, a.name, l.present, l.source, l.on_projector, l.reason, l.at, (l.undoes IS NOT NULL) AS undo, COALESCE(p.name, d.name) AS by FROM attendance_log l
     JOIN attendance a ON a.session_id = l.session_id AND a.roll = l.roll ${BYWHOM} WHERE l.session_id = $1 ORDER BY l.seq DESC`, [s.id]);
   // An entry without a roll number is about the whole session.
-  return [...await turns(s.id), ...marks].sort((a, b) => b.at - a.at);
+  return [...await turns(s.id, req.user), ...plain(marks, req.user)].sort((a, b) => b.at - a.at);
 }));
 
 /* Spreadsheets */

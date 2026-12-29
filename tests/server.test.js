@@ -117,9 +117,9 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     const x = await ok(b('/passkey/options', {})); b.jar.nt_scan = held.slice(0, -5) + (held.at(-5) === 'A' ? 'B' : 'A') + held.slice(-4); assert.equal((await b('/passkey/login', { id: x.id, response: p.ph.get(x.options) })).data.scan.result, 'late');
   });
   await t.test('an admin marks a student with one tap, and the professor sees who did it', async () => {
-    await ok(mark(admin, rolls[7], true)); assert.equal(await now(rolls[7]), '1a'); const [f] = await ok(prof(`/sessions/${live}/history`)); assert.deepEqual([f.source, f.by, f.reason], ['admin', 'Admin', 'No reason given']); assert.equal((await ok(admin('/admin/history')))[0].detail, null);
+    await ok(mark(admin, rolls[7], true)); assert.equal(await now(rolls[7]), '1a'); const [f] = await ok(prof(`/sessions/${live}/history`)); assert.deepEqual([f.source, f.by, f.reason], ['admin', null, null]); const [g] = await ok(admin('/admin/history')); assert.deepEqual([g.by, g.detail], ['Admin', null], 'admins see who');
     await ok(mark(admin, rolls[7], false, { reason: 'Left early' })); assert.equal(await now(rolls[7]), '0a');
-    const h = (await ok(prof(`/sessions/${live}/history`)))[0]; assert.deepEqual([h.source, h.by, h.reason, h.roll], ['admin', 'Admin', 'Left early', rolls[7]]);
+    const h = (await ok(prof(`/sessions/${live}/history`)))[0]; assert.deepEqual([h.source, h.by, h.reason, h.roll], ['admin', null, 'Left early', rolls[7]]);
   });
   await t.test('a projector can change only the lecture it started, and only until it ends', async () => {
     const X = { 'x-nt-screen': 'projector' }, pc = browser('Windows NT'), password = 'Blue mango 42';
@@ -191,9 +191,9 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     assert.equal((await set(other, false)).status, 404); assert.equal((await set(people[61].b, false)).status, 403); assert.equal((await set(prof, 'no')).status, 400);
     await ok(set(prof, false)); await ok(set(prof, false)); assert.deepEqual(await seen(), [1, 1, 0, true]);
     assert.equal((await ok(prof('/sessions/' + bad))).decided.by, 'Prof One'); assert.equal((await ok(prof(`/sessions/${bad}/history`))).filter(x => !x.roll).length, 1, 'pressing twice is kept once');
-    assert.equal((await set(admin, true)).status, 400); await ok(set(admin, true, 'It was a real class')); assert.deepEqual(await seen(), [2, 1, -2, false]);
-    const top = (await ok(prof(`/sessions/${bad}/history`)))[0]; assert.deepEqual([top.counts, top.by, top.reason, top.source], [true, 'Admin', 'It was a real class', 'admin']);
-    const log = (await ok(admin('/admin/history')))[0]; assert.deepEqual([log.what, log.by, log.detail, log.link], ['Restored session', 'Admin', 'It was a real class', 'lectures=' + bad]); assert.match(log.about, /^Maths, /);
+    await ok(set(admin, true)); assert.deepEqual(await seen(), [2, 1, -2, false]);
+    const top = (await ok(prof(`/sessions/${bad}/history`)))[0]; assert.deepEqual([top.counts, top.by, top.reason, top.source], [true, null, null, 'admin']);
+    const log = (await ok(admin('/admin/history')))[0]; assert.deepEqual([log.what, log.by, log.detail, log.link], ['Restored session', 'Admin', null, 'lectures=' + bad]); assert.match(log.about, /^Maths, /);
     // Its only scan is corrected to absent: it stops counting on every page, not just one.
     await ok(prof(`/sessions/${bad}/marks`, { marks: [{ id: randomUUID(), roll: three[0], present: false }] })); assert.deepEqual(await seen(), [1, 1, 0, false]);
     // Nobody came, and the professor says it counts.
@@ -224,9 +224,9 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
   });
   await t.test('a lecture marked on paper is saved under its own day', async () => {
     const four = [70, 71, 72, 73].map(i => rolls[i]), c = await ok(prof('/classrooms', { name: 'Paper', students: four.map(roll => ({ roll })) })), url = `/classrooms/${c.id}/past`;
-    const day = n => new Date(Date.now() + 5.5 * 36e5 - n * 864e5).toISOString().slice(0, 10), good = { id: randomUUID(), date: day(3), time: '09:30', present: [four[0], four[1].toLowerCase(), four[0]], reason: 'From the paper sheet' };
+    const day = n => new Date(Date.now() + 5.5 * 36e5 - n * 864e5).toISOString().slice(0, 10), good = { id: randomUUID(), date: day(3), time: '09:30', present: [four[0], four[1].toLowerCase(), four[0]] };
     assert.equal((await other(url, good)).status, 404); assert.equal((await people[70].b(url, good)).status, 403); assert.equal((await browser('Windows NT')(url, good)).status, 401);
-    for (const [bad, say] of [[{ reason: '' }, /reason/], [{ date: day(-1) }, /not come/], [{ date: day(400) }, /year/], [{ date: '2026-02-31' }, /date/], [{ date: '' }, /date/], [{ time: '25:00' }, /date/], [{ time: null }, /date/], [{ present: [] }, /present/], [{ present: null }, /./], [{ present: [four[0], rolls[90]] }, new RegExp(rolls[90])]]) { const r = await admin(url, { ...good, ...bad }); assert.equal(r.status, 400, JSON.stringify(bad)); assert.match(r.data.error, say); }
+    for (const [bad, say] of [[{ date: day(-1) }, /not come/], [{ date: day(400) }, /year/], [{ date: '2026-02-31' }, /date/], [{ date: '' }, /date/], [{ time: '25:00' }, /date/], [{ time: null }, /date/], [{ present: [] }, /present/], [{ present: null }, /./], [{ present: [four[0], rolls[90]] }, new RegExp(rolls[90])]]) { const r = await admin(url, { ...good, ...bad }); assert.equal(r.status, 400, JSON.stringify(bad)); assert.match(r.data.error, say); }
     assert.equal((await ok(prof('/classrooms/' + c.id))).sessions.length, 0, 'a refused one leaves nothing behind');
     // Sent many times at once, as on a bad connection, it is still one session.
     const all = await Promise.all(Array.from({ length: 6 }, () => ok(admin(url, good)))); assert.ok(all.every(r => r.session === good.id));
@@ -235,7 +235,7 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     const page = await ok(prof('/classrooms/' + c.id)), s = page.sessions.find(x => x.id === good.id); assert.equal(page.sessions.length, 2);
     assert.equal(s.started_at, new Date(`${day(3)}T09:30:00+05:30`).toISOString()); assert.deepEqual([s.present, s.total, s.counted, !!s.ended_at], [2, 4, true, true]);
     assert.deepEqual((await ok(people[70].b('/my/classes'))).filter(x => x.id === c.id).map(x => [x.held, x.present]), [[2, 2]]); assert.deepEqual((await ok(people[73].b('/my/classes'))).filter(x => x.id === c.id).map(x => [x.held, x.present]), [[2, 0]]);
-    const log = await ok(prof(`/sessions/${good.id}/history`)); assert.deepEqual([log.length, log[0].by, log[0].reason], [2, 'Admin', 'From the paper sheet']);
+    const log = await ok(prof(`/sessions/${good.id}/history`)); assert.deepEqual([log.length, log[0].by, log[0].reason], [2, null, null]);
     assert.match(await ok(prof(`/classrooms/${c.id}/csv`)), new RegExp(day(3) + ' 09:30'));
     // It is an ordinary session: the professor can correct it, and can still start a new one.
     await ok(prof(`/sessions/${good.id}/marks`, { marks: [{ id: randomUUID(), roll: four[2], present: true }] })); assert.equal((await ok(prof('/classrooms/' + c.id))).sessions.find(x => x.id === good.id).present, 3);
@@ -263,13 +263,13 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     await ok(prof(`/sessions/${session}/end`, {})); assert.equal(await here(b), false); await ok(hand(b)); assert.equal(await here(b), true);
     await ok(prof(R + '/remove', { rolls: [out.roll] })); await db.q('DELETE FROM sessions WHERE id = $1', [session]);
   });
-  await t.test('a request marks nobody until it is approved, by the professor or with a reason by an admin', async () => {
+  await t.test('a request marks nobody until it is approved, by the professor or an admin', async () => {
     const c = (await ok(prof('/classrooms'))).find(x => x.name === 'Maths'), R = `/classrooms/${c.id}/students`, list = (await ok(prof('/classrooms/' + c.id))).students.map(s => s.roll), [a, b, d] = list.map(r => people.find(p => p.roll === r)).filter(Boolean), out = people.find(p => !list.includes(p.roll));
     assert.equal((await a.b('/my/request', { why: 'camera' })).data.code, 'none', 'only while a class is running');
     const { session } = await ok(prof(`/classrooms/${c.id}/start`, {})), here = async roll => (await db.one('SELECT present, source FROM attendance WHERE session_id = $1 AND roll = $2', [session, roll])), state = async p => (await ok(p.b('/my/request'))).request.state, open = () => ok(prof('/requests?session=' + session));
     // Pressed many times at once, it is one request, and it marks nobody.
     const all = await Promise.all(Array.from({ length: 6 }, () => a.b('/my/request', { why: 'camera' }))); assert.ok(all.every(r => r.status === 200 && r.data.state === 'waiting' && !r.data.scanned)); assert.equal((await open()).length, 1); assert.equal((await here(a.roll)).present, false);
-    const id = all[0].data.id; assert.equal((await a.b('/requests/' + id, { approve: true })).status, 403); assert.equal((await other('/requests/' + id, { approve: true })).status, 404); assert.equal((await ok(other('/requests'))).length, 0); assert.equal((await admin('/requests/' + id, { approve: true })).status, 400, 'an admin gives a reason');
+    const id = all[0].data.id; assert.equal((await a.b('/requests/' + id, { approve: true })).status, 403); assert.equal((await other('/requests/' + id, { approve: true })).status, 404); assert.equal((await ok(other('/requests'))).length, 0);
     assert.equal((await ok(prof(`/sessions/${session}/live?from=9e15`))).asks.length, 1); assert.equal((await ok(prof('/overview'))).asks.length, 1); assert.equal((await ok(admin('/admin/overview'))).asks.length, 1);
     await ok(prof('/requests/' + id, { approve: true })); assert.deepEqual(await here(a.roll), { present: true, source: 'professor' }); assert.equal(await state(a), 'present'); assert.equal((await prof('/requests/' + id, { approve: false })).data.code, 'answered', 'a late no can never undo it');
     // Marked by hand on the projector: that answers the request too. Marked absent: refused.
@@ -278,7 +278,7 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     const no = await ok(out.b('/scan', scan(session))); assert.equal(no.result, 'not-listed'); await ok(d.b('/my/request', { why: 'camera', ask: no.ask })); assert.equal((await ok(d.b('/my/request'))).request.scanned, false);
     assert.equal((await out.b('/my/request', { why: 'list' })).data.code, 'none'); const o = await ok(out.b('/my/request', { why: 'list', ask: no.ask })); assert.ok(o.scanned && o.unlisted);
     // The session ends, and an admin decides later.
-    await ok(prof(`/sessions/${session}/end`, {})); assert.equal((await open()).length, 2); await ok(admin('/requests/' + o.id, { approve: true, reason: 'Was in class' })); assert.deepEqual(await here(out.roll), { present: true, source: 'admin' }); assert.ok((await ok(prof('/classrooms/' + c.id))).students.some(s => s.roll === out.roll));
+    await ok(prof(`/sessions/${session}/end`, {})); assert.equal((await open()).length, 2); await ok(admin('/requests/' + o.id, { approve: true })); assert.deepEqual(await here(out.roll), { present: true, source: 'admin' }); assert.ok((await ok(prof('/classrooms/' + c.id))).students.some(s => s.roll === out.roll));
     const last = (await open())[0]; await ok(prof('/requests/' + last.id, { approve: false })); assert.equal(await state(d), 'refused'); assert.equal((await here(d.roll)).present, false);
     // No passkey on this phone: the scan is held, the email code says who it is, and the request goes to that class.
     const again = (await ok(prof(`/classrooms/${c.id}/start`, {}))).session, lone = browser(); assert.equal((await lone('/scan', scan(again))).status, 401); await signIn(lone, mail(d.roll), true); const w = await ok(lone('/my/request', { why: 'passkey' })); assert.ok(w.scanned && w.session === again && w.state === 'waiting'); assert.equal((await ok(lone('/my/now')))[0].asked, true);
