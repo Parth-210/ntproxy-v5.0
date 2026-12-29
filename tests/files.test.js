@@ -25,6 +25,8 @@ test('files are packed, checked by content, and kept as long as they may be', as
   // Search engines find the login page, and nothing behind it.
   assert.equal((await get('/')).h['x-robots-tag'], undefined); for (const p of ['/admin', '/admin.html', '/professor', '/projector', '/student', '/s', '/practice', '/demo/student']) assert.match((await get(p)).h['x-robots-tag'], /noindex/, p);
   assert.match((await get('/robots.txt')).body.toString(), /Sitemap: https:\/\/ntproxy\.in\/sitemap\.xml/); assert.match((await get('/sitemap.xml')).body.toString(), /<loc>https:\/\/ntproxy\.in\/<\/loc>/);
+  // Google shows no SVG icon in its results, so the login page names a PNG, and /favicon.ico is there for whoever asks for that.
+  assert.match((await get('/')).body.toString(), /<link rel="icon" type="image\/png" sizes="96x96" href="\/img\/icon-96\.png">/); for (const f of ['/img/icon-96.png', '/favicon.ico']) assert.equal((await get(f)).status, 200, f);
   const head = await get('/js/common.js', { 'accept-encoding': 'br' }, 'HEAD'); assert.equal(head.body.length, 0); assert.ok(Number(head.h['content-length']) > 1000);
   server.closeAllConnections(); server.close();
 });
