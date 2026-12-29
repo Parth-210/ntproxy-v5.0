@@ -69,6 +69,13 @@ test('Backspace marks absent only the student who is shown', () => {
   m.type('12'); m.enter(); m.choose(m.popup.at, false); assert.equal(is('UG26CSE012'), true); m.move(1); m.choose(m.popup.at, false); assert.equal(is('UG26CSE012'), false);
   m.type('57'); m.enter(); m.type('57'); m.enter(); m.type('13'); assert.equal(m.popup, null); m.enter(); assert.equal(is('UI24CS57') && is('UG26CSE013'), true);
 });
+test('whoever Enter just marked can still be made absent with Backspace, until the next number is typed', () => {
+  const m = make(), is = r => m.of(r).present;
+  m.type('13'); m.enter(); assert.equal(is('UG26CSE013'), true); assert.equal(m.popup.one, true); m.enter(); m.enter(); assert.equal(is('UG26CSE013'), true); assert.equal(m.queue.length, 1);
+  m.type('14'); m.enter(); m.choose(m.popup.at, false); assert.deepEqual([is('UG26CSE014'), m.of('UG26CSE014').by, m.popup], [false, 'p', null]);
+  m.type('12'); m.enter(); m.move(1); m.enter(); assert.equal(is('UG26CSE012'), true); m.choose(m.popup.at, false); assert.equal(is('UG26CSE012'), false);
+  m.type('13'); m.enter(); m.type('5'); m.type(''); assert.equal(m.popup, null, 'a wrong number wiped with Backspace reaches nobody'); m.type('57'); m.enter(); m.type('14,13,'); assert.equal(m.line.length, 0); assert.equal(is('UG26CSE014'), true);
+});
 test('one undo takes back marking everyone', () => {
   const m = make(); m.type('13'); m.enter(); m.saved(m.batch(), list.map(s => [s.roll, 1, 'p'])); m.everyone([{ id: 'a', roll: 'UI24CS57' }, { id: 'b', roll: 'UG26CSE012' }]);
   m.undo(); assert.deepEqual(m.unmarked.map(s => s.roll), ['UG26CSE012', 'UI24CS57']); assert.deepEqual(m.batch().map(x => x.undoes), ['a', 'b']);

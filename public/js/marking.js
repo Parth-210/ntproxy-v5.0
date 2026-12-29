@@ -47,12 +47,17 @@
     enter(comma = false) {
       const text = this.text.trim();
       if (text) {
-        this.text = '';
+        this.text = ''; if (this.popup?.one) this.popup = null;
         const [s, more] = this.find(text);
         if (this.popup) this.line.push(text);
         // Someone already present stays present. They are shown, so that Backspace can mark them absent.
         else if (s && !more && !comma && this.of(s.roll).present) this.popup = { text, options: [s], at: 0, one: true };
-        else { this.take(text); this.next(); }
+        else {
+          this.take(text);
+          // Whoever Enter just marked stays shown too, so that Backspace can still change them.
+          if (s && !more && !comma) this.popup = { text, options: [s], at: 0, one: true, fresh: true };
+          this.next();
+        }
       } else if (this.popup && !comma && this.popup.at >= 0) this.choose(this.popup.at);
       this.changed();
     }
@@ -66,7 +71,9 @@
     // Enter chooses present and Backspace chooses absent. Neither ever does the other.
     choose(i, present = true) {
       const p = this.popup, s = p && p.options[i]; if (!s) return;
-      this.popup = null; this.mark(s.roll, present); this.next(); this.changed();
+      this.popup = null; this.mark(s.roll, present);
+      if (present && !p.one && !this.line.length) this.popup = { text: p.text, options: [s], at: 0, one: true, fresh: true };
+      this.next(); this.changed();
     }
     escape() {
       if (this.popup?.one) { this.popup = null; this.next(); }

@@ -256,7 +256,7 @@
     catch (x) { if (l.dead || x.code === 'answered') return; k.done = null; toast(x.message); draw(); }
   }
   // A click only chooses, so a stray one marks nobody. That one student is then answered, and nobody is chosen after.
-  let byClick = false; const pickOut = roll => { if (!L.m.popup) { if (L.m.text) L.m.escape(); over = null; calling = place = roll; byClick = true; draw(); } T.focus(); };
+  let byClick = false; const pickOut = roll => { if (!L.m.popup || L.m.popup.one) { if (L.m.text || L.m.popup) L.m.escape(); over = null; calling = place = roll; byClick = true; draw(); } T.focus(); };
   // Chosen like anyone in the list below, and answered with the same two keys. The name shows only while there is room.
   const request = k => {
     const [a, n] = end(k.roll), why = WHY[k.unlisted ? 'list' : k.why];
@@ -364,7 +364,7 @@
   };
   // Undo says what the student is now, not only that something was undone.
   const undo = () => {
-    const m = L.m, u = m.undo(); if (!u) return toast('Nothing to undo', null, 1300);
+    const m = L.m; if (m.popup?.one) m.escape(); const u = m.undo(); if (!u) return toast('Nothing to undo', null, 1300);
     if (!u.all && calling && !m.of(u.roll).by) { calling = place = u.roll; draw(); }
     const free = u.all?.filter(x => !m.of(x.roll).by).length, now = u.all || m.of(u.roll);
     toast(u.all ? `${free} ${free === 1 ? 'student' : 'students'}: Unmarked` : `${m.byRoll.get(u.roll)?.name || u.roll}: ${!now.by ? 'Unmarked' : now.present ? 'Present' : 'Absent'}`, null, 1300);
@@ -372,7 +372,7 @@
   // What each key does now. Pressing the words does the same.
   const keys = (...list) => el('div.keys', list.filter(Boolean).map(x => x.nodeType ? x : (([k, t, fn]) => el(fn ? 'button' + (/present$/i.test(t) ? '.yes' : /^(Absent|Reject)$/.test(t) ? '.no' : '') : 'span', fn && { type: 'button', onclick: () => { fn(); T.focus(); } }, el('kbd', k), t))(x)));
   const mark = p => el('em' + (p ? '' : '.no'), p ? 'Present' : 'Absent');
-  let picked, clear; const SHOWN = 1000;
+  let picked, clear; const SHOWN = 1000, HELD = 8000;
   function draw() {
     if (!L?.m) return; const l = L, m = l.m, t = T, p = m.popup, now = performance.now();
     const total = m.students.length, on = m.count; NT.count($('#n'), on); put($('#of'), 'textContent', String(total)); $('#fill').style.transform = `scaleX(${total ? on / total : 0})`; refresh?.();
@@ -387,9 +387,10 @@
     // A wrong number shows until the next one, and a pasted list shows all of its wrong ones.
     m.recent.forEach(r => { r.at ??= now; }); const lost = [...new Set(m.recent.filter(r => r.status === 'Not found' && now - r.at < 5000 && m.recent[0].at - r.at < 100).map(r => r.text))].reverse().join(', '), none = n => el('div.r.big.none', `No student with ${n}`);
     const said = m.recent.find(r => r.roll && now - r.at < SHOWN), is = r => m.of(r).present, left = l.left = m.unmarked.length;
-    // A name goes by itself a second after the key that brought it. After that Backspace does nothing, as nobody is shown.
+    // A name goes by itself a second after the key that brought it, or eight while Backspace can still change it. The next number
+    // takes its place at once. After that Backspace does nothing, as nobody is shown.
     const since = p?.one ? p.since ??= now : said?.at; clearTimeout(clear);
-    if (since != null) clear = setTimeout(() => { if (L !== l) return; if (p?.one && m.popup === p) m.escape(); else draw(); }, SHOWN + 5 - (now - since));
+    if (since != null) clear = setTimeout(() => { if (L !== l) return; if (p?.one && m.popup === p) m.escape(); else draw(); }, (p?.one ? HELD : SHOWN) + 5 - (now - since));
     l.askers = waiting(l); if (calling && !m.byRoll.has(calling) && !l.askers.some(k => k.roll === calling)) calling = null; requests(l); list(l);
     if (pocket) put($('#by-hand'), 'textContent', l.askers.length ? `${l.askers.length} couldn't scan` : 'Mark by hand');
     // Always in the same place, with the name it takes back. Its space is kept even while empty, so nothing above it moves.
@@ -405,7 +406,7 @@
     }
     const who = m.byRoll.get(calling) || l.asked.get(calling), add = calling && !m.byRoll.has(calling), by = calling && m.of(calling).by, pop = said && now - said.at < 50 ? '.pop' : '';
     const choose = left ? [['↑ ↓', 'Choose', () => call(1)], el('button.quiet', { type: 'button', onclick: everyone }, 'Mark all present')] : [], under = !calling && over && !m.of(over).by && m.byRoll.get(over);
-    const [top, ...hints] = p ? [el('div.r.big.ok', row(f[0], mark(true))), ['Backspace', 'Absent', () => m.choose(0, false)], ['Esc', 'Leave', () => m.escape()]]
+    const [top, ...hints] = p ? [el('div.r.big.ok' + (p.fresh && now - p.since < 50 ? '.pop' : ''), row(f[0], mark(true))), ['Backspace', 'Absent', () => m.choose(0, false)], ['Esc', 'Leave', () => m.escape()]]
       : f.length ? [el('div.r.big.hit', row(f[0], m.of(f[0].roll).by && mark(is(f[0].roll)))), ['Enter', 'Present', () => m.enter()]]
       : /\d/.test(typed) ? [none(typed)]
       : by ? [el('div.r.big' + (is(calling) ? '.ok' : '.bad'), row(who, mark(is(calling)))), ['↓', 'Next', () => call(1)]]
@@ -435,7 +436,7 @@
       return;
     }
     if (e.target.closest?.('button') && (e.key === 'Enter' || e.key === ' ') && (!e.target.closest('#pick') || e.target.closest('.quiet'))) return;
-    const m = L.m;
+    const m = L.m; if (m.popup?.one && !m.text && /^Arrow/.test(e.key)) m.escape();
     const idle = !m.popup && !m.text;
     if (e.key === 'Enter') { e.preventDefault(); if (e.repeat) return; if (calling && idle) answer(true); else m.enter(); }
     // Only when nothing is typed, so it still fixes a wrong number, and holding it down never marks anyone.
