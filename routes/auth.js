@@ -89,6 +89,12 @@ r.get('/me', h(async (req, res) => {
     // Where a student who confirmed their code stopped, and how long a classroom PC stays signed in.
     next: u.kind === 'setup' ? (await hasPasskey(u.id) ? 'passkey' : 'register') : undefined, asked: u.kind === 'setup' ? await asked(u.id) : undefined, left: u.kind === 'projector' ? u.expires_at - Date.now() : undefined } };
 }));
+// For the projector's login page, which anyone can open: only how many different students were marked present today, in India,
+// and only above 100. One count a minute, however many screens ask.
+let today = null, counted = 0;
+const present = () => { if (!today || Date.now() - counted > 60e3) { counted = Date.now(); today = one(`SELECT count(DISTINCT a.roll)::int AS n FROM sessions s JOIN attendance a ON a.session_id = s.id AND a.present
+  WHERE s.counts IS NOT FALSE AND s.started_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'`).catch(x => { today = null; throw x; }); } return today; };
+r.get('/today', h(async () => { const { n } = await present(); return { present: n > 100 ? n : 0 }; }));
 r.post('/stay', need('projector'), h(async req => { await stay(req.user); return { ok: true }; }));
 r.post('/logout', h(async (req, res) => { await signOut(req, res); return { ok: true }; }));
 

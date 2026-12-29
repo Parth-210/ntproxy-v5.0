@@ -106,3 +106,6 @@ html.pocket{font-size:10px!important}.pocket body{overflow:hidden}.pocket #p-liv
 
 /* The two answers can be clicked as well as typed. */
 .keys button.yes,.keys button.no{padding:.15rem .9rem .15rem .15rem;border-radius:.75rem;font-weight:600}.keys button.yes{background:var(--ok);color:var(--ok-ink)}.keys button.no{background:var(--no);color:var(--red)}.keys button.yes:hover{box-shadow:inset 0 0 0 2px var(--ok-ink)}.keys button.no:hover{box-shadow:inset 0 0 0 2px var(--red)}.keys button.yes kbd,.keys button.no kbd{background:var(--panel)}
+/* The wall of squares behind the password. */
+#wall{position:absolute;left:0;top:0;pointer-events:none}#p-code>.corner,#p-code>main{position:relative;z-index:1}#pin{z-index:1}#p-code{overflow:hidden}
+#wall-say{position:absolute;left:0;right:0;margin:auto;pointer-events:none;animation:up .6s}#wall-say[hidden]{display:none}

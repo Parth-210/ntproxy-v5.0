@@ -74,6 +74,7 @@
   const API = [
     ['GET', '/me', () => { const u = who(); return { user: u && { role: ROLE === 'projector' ? 'professor' : ROLE, name: u.name, email: u.email, roll: u.roll, kind: ROLE === 'projector' ? 'projector' : 'full' } }; }],
     ['POST', '/logout', () => { D.in = false; return { ok: true }; }], ['POST', '/stay', () => ({ ok: true })],
+    ['GET', '/today', () => ({ present: 612 })],
     ['POST', '/projector', b => { if (!String(b.password || '').trim()) fail(400, 'Type anything. Every password works in this example.'); D.in = true; return { name: who().name }; }],
     ['POST', '/code', b => ({ request: 'example', email: b.email || 'you@example.com', digits: 4 })], ['POST', '/code/verify', () => { D.in = true; return { role: 'professor', next: 'home' }; }],
     // Classes

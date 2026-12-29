@@ -441,6 +441,15 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     const next = await start(); assert.notEqual(next, old); const x = await db.one('SELECT ended_at = qr_closes_at AS done FROM sessions WHERE id = $1', [old]); assert.ok(x.done);
     await db.q(`UPDATE sessions SET qr_closes_at = now() - interval '5 minutes' WHERE id = $1`, [next]); assert.equal(await start(), next, 'one that only just closed is opened again'); await db.q('DELETE FROM sessions WHERE id = ANY($1)', [[old, next]]).catch(() => db.q('UPDATE sessions SET ended_at = now(), archived_at = now() WHERE id = ANY($1)', [[old, next]]));
   });
+  await t.test('the login page of the projector shows only how many different students were present today', async () => {
+    const see = () => { for (const f of ['../routes/auth']) delete require.cache[require.resolve(f)]; return new Promise(r => { const s = require('express')().use(require('../routes/auth')).listen(0, '127.0.0.1', async () => { const x = await fetch(`http://127.0.0.1:${s.address().port}/today`).then(q => q.json()); s.closeAllConnections(); s.close(); r(x); }); }); };
+    const a = await start(), room = (await db.one('SELECT classroom_id AS c FROM sessions WHERE id = $1', [a])).c; await db.q('UPDATE sessions SET started_at = started_at - interval \'3 days\' WHERE id <> $1', [a]);
+    const fill = n => db.q('INSERT INTO attendance (session_id, roll, name, present) SELECT $1, x, x, TRUE FROM unnest($2::text[]) x ON CONFLICT (session_id, roll) DO UPDATE SET present = TRUE', [a, rolls.slice(0, n)]);
+    await db.q('UPDATE attendance SET present = FALSE WHERE session_id = $1', [a]); await fill(100); assert.deepEqual(await see(), { present: 0 }); await fill(101); assert.deepEqual(await see(), { present: 101 });
+    const [b] = await db.q('INSERT INTO sessions (id, classroom_id, started_at, qr_closes_at, ended_at) SELECT gen_random_uuid(), $1, now(), now(), now() RETURNING id', [room]); await db.q('INSERT INTO attendance (session_id, roll, name, present) SELECT $1, x, x, TRUE FROM unnest($2::text[]) x', [b.id, rolls.slice(50, 120)]);
+    assert.deepEqual(await see(), { present: 120 }, 'two classes on one day count a student once'); await db.q(`UPDATE sessions SET started_at = now() - interval '25 hours' WHERE id = $1`, [b.id]); assert.deepEqual(await see(), { present: 101 }, 'yesterday does not count');
+    await db.q('DELETE FROM sessions WHERE id = $1', [b.id]);
+  });
   await t.test('losing a database connection in the middle of a change stops only that change', async () => {
     const e = await db.tx(async q => { const [{ pid }] = await q('SELECT pg_backend_pid() AS pid'); await db.q('SELECT pg_terminate_backend($1)', [pid]); await new Promise(r => setTimeout(r, 150)); return q('SELECT 1'); }).then(() => null, x => x); assert.ok(e instanceof Error);
     for (let i = 0; i < 12; i++) await ok(prof('/me'));
