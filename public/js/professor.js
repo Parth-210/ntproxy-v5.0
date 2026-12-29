@@ -221,7 +221,7 @@
   }
   async function history(id) {
     const h = await api(`/sessions/${id}/history`).catch(x => { toast(x.message); });
-    if (h) ask('Every change to this session', el('div.scroll', { style: 'max-height:55vh;overflow:auto;margin-top:1rem' }, h.length ? h.map(x => el('p', { style: 'padding:.5rem 0;border-bottom:1px solid var(--line)' }, x.roll ? [el('b', `${x.name} (${x.roll})`), ': ', x.undo ? 'last mark undone' : x.present ? 'present' : 'absent'] : el('b', x.counts ? 'Session restored' : 'Session archived'), el('br'), el('span.mut', `${when(x.at)}, ${x.source === 'scan' ? 'scanned by the student' : x.source === 'admin' ? `changed by ${x.by}. Reason: ${x.reason}` : `by ${x.by}${x.on_projector ? ' on the projector' : ''}`}`))) : 'Nothing was marked.'), [{ text: 'Close' }]);
+    if (h) ask('Every change to this session', el('div.scroll', { style: 'max-height:55vh;overflow:auto;margin-top:1rem' }, h.length ? h.map(x => el('p', { style: 'padding:.5rem 0;border-bottom:1px solid var(--line)' }, x.roll ? [el('b', `${x.name} (${x.roll})`), ': ', x.undo ? 'last mark undone' : x.present ? 'present' : 'absent'] : el('b', x.counts ? 'Session restored' : 'Session archived'), el('br'), el('span.mut', `${when(x.at)}, ${x.source === 'scan' ? 'scanned by the student' : x.source === 'admin' ? `changed by ${x.by}${x.reason && x.reason !== 'No reason given' ? '. Reason: ' + x.reason : ''}` : `by ${x.by}${x.on_projector ? ' on the projector' : ''}`}`))) : 'Nothing was marked.'), [{ text: 'Close' }]);
   }
 
   /* Create a class, then add its students */

@@ -213,8 +213,8 @@ r.get('/sessions/:id', screen, h(async req => {
   return { id: s.id, name: s.name, nth: (await one('SELECT count(*)::int AS n FROM sessions WHERE classroom_id = $1 AND (started_at, id) <= (SELECT started_at, id FROM sessions WHERE id = $2)', [s.classroom_id, s.id])).n, class: s.class_name, classroom: s.classroom_id, professor: s.professor, started_at: s.started_at, ended_at: s.ended_at, now: Date.now(),
     counts: s.counts, decided: s.counts === null ? null : (await turns(s.id))[0], students: await q('SELECT roll, name FROM attendance WHERE session_id = $1 ORDER BY roll', [s.id]), marks: await marksOf(s.id) };
 }));
-// An admin's change to attendance always carries a reason.
-const because = req => { if (req.user.role !== 'admin') return null; const x = text(req.body.reason, 200, 'The reason'); return x.length < 3 ? fail(400, 'Write a short reason. The professor will see it.') : x; };
+// An admin's change to attendance always carries a reason, except one student marked by hand.
+const PLAIN = 'No reason given', because = req => { if (req.user.role !== 'admin') return null; const x = text(req.body.reason, 200, 'The reason'); return x.length < 3 ? fail(400, 'Write a short reason. The professor will see it.') : x; };
 // Takes a whole session out of everyone's attendance, or puts it back. Nothing is deleted.
 r.post('/sessions/:id/counts', prof, h(async req => {
   const s = await S.open(req.user, uuid(req.params.id)), on = req.body.counts, reason = because(req);
@@ -240,7 +240,7 @@ r.post('/sessions/:id/marks', screen, h(async req => {
   if (!Array.isArray(marks) || !marks.length || marks.length > 500) fail(400, 'Send 1 to 500 marks.');
   const s = await S.open(req.user, uuid(req.params.id));
   for (const m of marks) { uuid(m?.id); if (m.undoes) uuid(m.undoes); if (typeof m.roll !== 'string' || typeof m.present !== 'boolean') fail(400, 'A mark is incomplete.'); }
-  const saved = await S.saveMarks(s.id, marks, { source: req.user.role, id: req.user.id, projector: req.user.kind === 'projector', reason: because(req) });
+  const saved = await S.saveMarks(s.id, marks, { source: req.user.role, id: req.user.id, projector: req.user.kind === 'projector', reason: req.user.role === 'admin' ? text(req.body.reason || PLAIN, 200, 'The reason') : null });
   const found = new Set(saved.map(m => m.roll));
   return { marks: await marksOf(s.id), missing: marks.filter(m => !found.has(m.roll)).map(m => m.roll) };
 }));

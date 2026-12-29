@@ -116,8 +116,8 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     assert.equal((await ok(p.b('/scan', scan(live)))).result, 'closed');
     const x = await ok(b('/passkey/options', {})); b.jar.nt_scan = held.slice(0, -5) + (held.at(-5) === 'A' ? 'B' : 'A') + held.slice(-4); assert.equal((await b('/passkey/login', { id: x.id, response: p.ph.get(x.options) })).data.scan.result, 'late');
   });
-  await t.test('admin changes need a reason and the professor sees them', async () => {
-    assert.equal((await mark(admin, rolls[7], false)).status, 400);
+  await t.test('an admin marks a student with one tap, and the professor sees who did it', async () => {
+    await ok(mark(admin, rolls[7], true)); assert.equal(await now(rolls[7]), '1a'); const [f] = await ok(prof(`/sessions/${live}/history`)); assert.deepEqual([f.source, f.by, f.reason], ['admin', 'Admin', 'No reason given']); assert.equal((await ok(admin('/admin/history')))[0].detail, null);
     await ok(mark(admin, rolls[7], false, { reason: 'Left early' })); assert.equal(await now(rolls[7]), '0a');
     const h = (await ok(prof(`/sessions/${live}/history`)))[0]; assert.deepEqual([h.source, h.by, h.reason, h.roll], ['admin', 'Admin', 'Left early', rolls[7]]);
   });

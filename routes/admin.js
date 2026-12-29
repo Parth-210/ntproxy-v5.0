@@ -58,7 +58,7 @@ r.get('/history', h(async () => {
       LEFT JOIN admins d ON d.id = r.decided_by LEFT JOIN professors p ON p.id = r.professor_id WHERE r.status <> 'pending' ORDER BY r.decided_at DESC LIMIT 2000`),
     q('SELECT l.at, l.type, l.what, l.about, l.detail, l.link, d.name AS by FROM admin_log l JOIN admins d ON d.id = l.admin_id ORDER BY l.id DESC LIMIT 2000')]);
   const lecture = l => `${l.class}, ${dayTime(l.started_at)}`;
-  return [...marks.map(l => ({ at: l.at, by: l.by, type: 'attendance', what: l.present ? 'Marked present' : 'Marked absent', about: `${l.n > 1 ? l.n + ' students' : l.roll}, ${lecture(l)}`, detail: l.reason, link: 'lectures=' + l.session_id })),
+  return [...marks.map(l => ({ at: l.at, by: l.by, type: 'attendance', what: l.present ? 'Marked present' : 'Marked absent', about: `${l.n > 1 ? l.n + ' students' : l.roll}, ${lecture(l)}`, detail: l.reason === 'No reason given' ? null : l.reason, link: 'lectures=' + l.session_id })),
     ...turns.map(l => ({ at: l.at, by: l.by, type: 'sessions', what: l.counts ? 'Restored session' : 'Archived session', about: lecture(l), detail: l.reason, link: 'lectures=' + l.session_id })),
     ...resets.map(l => ({ at: l.at, by: l.by, professor: l.professor, type: 'passkeys', what: l.direct || l.professor ? 'Reset passkey' : l.status === 'approved' ? 'Approved reset' : 'Rejected reset', about: `${l.name}, ${l.roll}`, detail: null, link: 'students=' + l.id })), ...notes].sort((a, b) => b.at - a.at).slice(0, 5000);
 }));

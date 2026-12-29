@@ -118,18 +118,21 @@
   }
   async function lecture(id) {
     const s = await api('/sessions/' + id); let at = new Map(s.marks.map(([r, p, by]) => [r, { p, by }]));
-    // Every change asks for a reason, which the professor sees.
+    // Archiving a session changes it for everyone, so that asks for a reason, which the professor sees.
     const because = (title, text, btn, run) => { const why = el('input.field', { maxlength: 200, placeholder: 'Reason', 'aria-label': 'Reason', style: 'margin-top:1rem' });
       return ask(title, el('div', el('p.mut', { style: 'margin-top:.6rem' }, `${text}${s.professor} will see this change, your name and the reason.`), why, err()), [{ text: 'Cancel', kind: 'soft' }, { text: btn, run: () => run(why.value) }]); };
-    const change = async x => {
-      const to = !at.get(x.roll)?.p, r = await because(`Mark ${x.name} ${to ? 'present' : 'absent'}?`, '', to ? 'Mark present' : 'Mark absent', reason => api(`/sessions/${id}/marks`, { body: { reason, marks: [{ id: crypto.randomUUID(), roll: x.roll, present: to }] } }));
-      if (r) { toast(`${x.name} marked ${to ? 'present' : 'absent'}`); route(); }
+    // One tap marks a student, and the same button takes it back. Only that row changes, so the list stays where it is.
+    const sum = () => `${s.professor}, ${when(s.started_at)}. ${[...at.values()].filter(m => m.p).length} of ${s.students.length} present.`;
+    const change = async (x, b) => {
+      const to = !at.get(x.roll)?.p, row = b.closest('tr'), free = NT.spin(b);
+      try { const r = await api(`/sessions/${id}/marks`, { body: { marks: [{ id: crypto.randomUUID(), roll: x.roll, present: to }] } }); at = new Map(r.marks.map(([r, p, by]) => [r, { p, by }])); } catch (e) { free(); return toast(e.message); }
+      free(); b.textContent = to ? 'Mark absent' : 'Mark present'; row.querySelector('.c-status').replaceChildren(chip(to ? 'Present' : 'Absent', to ? 'ok' : 'no')); row.querySelector('.c-marked-by').textContent = BY.a; const p = main.querySelector('.title p.mut'); if (p) p.textContent = sum(); toast(`${x.name} marked ${to ? 'present' : 'absent'}`);
     };
     const here = [...at.values()].filter(m => m.p).length, counts = !!s.ended_at && (s.counts ?? here > 0), d = s.decided;
     const turn = async () => { if (await because(counts ? 'Archive this session?' : 'Count this session?', counts ? 'It stops counting for every student. Nothing is deleted, and you can restore it. ' : 'It counts for every student. ', counts ? 'Archive' : d ? 'Restore' : 'Count it', reason => api(`/sessions/${id}/counts`, { body: { counts: !counts, reason } }))) { toast(counts ? 'Session archived' : 'This session counts for everyone'); route(); } };
     const note = !s.ended_at || counts ? '' : el('div.livebar.ask', el('i', { svg: 'box' }), el('div', el('b', d ? 'This session is archived' : 'Nobody was present'), el('p', d ? `It does not count for anyone. Archived by ${d.by}, ${when(d.at)}.${d.reason ? ' Reason: ' + d.reason : ''}` : 'So this session does not count for anyone.')), el('span.grow'), el('button.btn', { onclick: turn }, d ? 'Restore' : 'Count it anyway'));
-    const t = table(s.students, [['Roll number', x => x.roll, 0, x => x.roll], ['Name', x => x.name, 0, x => x.name], ['Status', x => chip(at.get(x.roll)?.p ? 'Present' : 'Absent', at.get(x.roll)?.p ? 'ok' : 'no'), 0, x => (at.get(x.roll)?.p ? 0 : 1)], ['Marked by', x => BY[at.get(x.roll)?.by] || ''], ['', x => el('button.btn.soft.small.lg-btn', { onclick: () => change(x) }, at.get(x.roll)?.p ? 'Mark absent' : 'Mark present'), 1]], x => x.roll + ' ' + x.name, null, null, 'Search students');
-    page.back = back('#lectures', 'Sessions'); page(s.class, `${s.professor}, ${when(s.started_at)}. ${here} of ${s.students.length} present.`, [counts && el('button.btn.soft.late', { onclick: turn }, 'Archive session'), el('a.btn.soft', { href: '#classrooms=' + s.classroom }, 'Classroom'), el('a.btn.soft', { href: `/api/sessions/${id}/csv`, download: true }, 'Download')], note, el('div.filters', t.q), t.body);
+    const t = table(s.students, [['Roll number', x => x.roll, 0, x => x.roll], ['Name', x => x.name, 0, x => x.name], ['Status', x => chip(at.get(x.roll)?.p ? 'Present' : 'Absent', at.get(x.roll)?.p ? 'ok' : 'no'), 0, x => (at.get(x.roll)?.p ? 0 : 1)], ['Marked by', x => BY[at.get(x.roll)?.by] || ''], ['', x => el('button.btn.soft.small.lg-btn', { onclick: e => change(x, e.currentTarget) }, at.get(x.roll)?.p ? 'Mark absent' : 'Mark present'), 1]], x => x.roll + ' ' + x.name, null, null, 'Search students');
+    page.back = back('#lectures', 'Sessions'); page(s.class, sum(), [counts && el('button.btn.soft.late', { onclick: turn }, 'Archive session'), el('a.btn.soft', { href: '#classrooms=' + s.classroom }, 'Classroom'), el('a.btn.soft', { href: `/api/sessions/${id}/csv`, download: true }, 'Download')], note, el('div.filters', t.q), t.body);
   }
   /* One student: every class and every session */
   async function student(id) {
