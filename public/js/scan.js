@@ -1,4 +1,4 @@
-// Opened by the phone's own camera. The scan is sent first; signing in comes after, only if needed.
+// Opened by the phone's own camera. The scan is sent first; signing in comes after, only if needed, and ends here too.
 (() => {
   const { api, el, $ } = NT, main = $('#main'), code = location.hash.slice(1);
   history.replaceState(null, '', '/s'); // a copied or reopened page can't scan again
@@ -7,12 +7,12 @@
     try { sessionStorage.setItem('nt-just', JSON.stringify(r.room)); } catch {} Result.onward(main.querySelector('.btn.wide'), main, mine, () => location.replace('/student#attendance')); }; // Attendance plays the reward
   const say = (icon, h, p, ...x) => main.replaceChildren(el('span.badge', { svg: icon }), el('h1', h), el('p.sub', p), ...x);
   async function send() {
-    if (!code) return location.replace('/student');
+    if (!code) { let r; try { r = JSON.parse(sessionStorage.getItem('nt-scan')); sessionStorage.removeItem('nt-scan'); } catch {} return r ? show(r) : location.replace('/student'); }
     say('search', 'Checking your scan', 'This takes a moment.');
     for (let i = 0; ; i++) {
       try { return show(await api('/scan', { body: { code }, timeout: 20000 })); }
       catch (x) {
-        if (x.code === 'verify') return verify(x.body);
+        if (x.code === 'verify') return verify();
         if (x.code === 'old') return show({ result: 'old' });
         // Worth trying again only while this code can still be fresh.
         if (i < 2 && (x.offline || x.code === 'retry')) { await new Promise(r => setTimeout(r, 700)); continue; }
@@ -20,14 +20,10 @@
       }
     }
   }
-  function verify({ ticket, class: name }) {
-    if (!Passkey.works()) return main.replaceChildren(...Help.browser().map(n => n), el('p.sub', 'Then scan the QR code again.'));
-    const till = Date.now() + 30000, left = el('p.sub'), err = el('p.err', { role: 'alert', style: 'margin-top:.9rem' }), b = el('button.btn.wide', { svg: 'finger' }, 'Use passkey');
-    const t = setInterval(tick, 500); function tick() { const s = Math.ceil((till - Date.now()) / 1000); if (s <= 0 && !b.disabled) { clearInterval(t); return show({ result: 'late' }); } left.textContent = `Your scan for ${name} was received. Confirm it's you within ${Math.max(0, s)} seconds.`; }
-    b.onclick = async () => { b.disabled = true; err.textContent = ''; try { const r = await Passkey.use(ticket); clearInterval(t); NT.saved('nt-pk', '1'); show(r.scan); } catch (x) { Passkey.prepareUse(); err.textContent = x.cancelled ? "That didn't finish. Try again. No passkey on this phone? Tap the link below." : x.message; } finally { b.disabled = false; } };
-    Passkey.prepareUse();
-    main.replaceChildren(el('span.badge', { svg: 'finger' }), el('h1', 'One more step'), left, b, err, el('a.link', { href: '/' }, 'First time here? Set up passkey'));
-    tick();
+  // Not signed in on this phone. The scan is held, and the login page finishes it: a new student sets up there, and comes back here marked.
+  function verify() {
+    if (!Passkey.works()) return main.replaceChildren(...Help.browser(), el('p.sub', 'Then scan the QR code again.'));
+    location.replace('/');
   }
   send();
   navigator.serviceWorker?.register('/sw.js').catch(() => {});

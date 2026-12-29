@@ -107,14 +107,14 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     await ok(mark(prof, r, false, { undoes: id })); assert.equal(await now(r), '1s'); await ok(mark(prof, r, false, { id })); assert.equal(await now(r), '1s');
     assert.equal((await mark(other, r, false)).status, 404); assert.equal((await mark(people[4].b, r, true)).status, 403);
   });
-  await t.test('a scan before signing in is kept while the phone verifies, even past End', async () => {
+  await t.test('a scan before signing in is held while the phone verifies, even past End', async () => {
     const p = people[9]; await db.q('DELETE FROM attendance_log WHERE session_id=$1 AND roll=$2', [live, p.roll]); await db.q('UPDATE attendance SET present=false, source=NULL WHERE session_id=$1 AND roll=$2', [live, p.roll]);
-    const b = browser(), s = await b('/scan', scan(live)); assert.equal(s.status, 401); assert.ok(s.data.ticket);
+    const b = browser(), s = await b('/scan', scan(live)); assert.equal(s.status, 401); assert.ok(b.jar.nt_scan); assert.ok((await ok(b('/me'))).scan); assert.equal((await ok(browser()('/me'))).scan, undefined); const held = b.jar.nt_scan;
     const o = await ok(b('/passkey/options', {}));
     await new Promise(r => setTimeout(r, 5)); await ok(prof(`/sessions/${live}/end`, {}));
-    assert.equal((await ok(b('/passkey/login', { id: o.id, ticket: s.data.ticket, response: p.ph.get(o.options) }))).scan.result, 'present');
+    assert.equal((await ok(b('/passkey/login', { id: o.id, response: p.ph.get(o.options) }))).scan.result, 'present'); assert.equal(b.jar.nt_scan, undefined, 'counted once'); assert.equal((await ok(b('/me'))).scan, undefined);
     assert.equal((await ok(p.b('/scan', scan(live)))).result, 'closed');
-    const x = await ok(b('/passkey/options', {})); assert.equal((await b('/passkey/login', { id: x.id, ticket: s.data.ticket.replace(/.$/, c => (c === 'A' ? 'B' : 'A')), response: p.ph.get(x.options) })).data.scan.result, 'late');
+    const x = await ok(b('/passkey/options', {})); b.jar.nt_scan = held.slice(0, -5) + (held.at(-5) === 'A' ? 'B' : 'A') + held.slice(-4); assert.equal((await b('/passkey/login', { id: x.id, response: p.ph.get(x.options) })).data.scan.result, 'late');
   });
   await t.test('admin changes need a reason and the professor sees them', async () => {
     assert.equal((await mark(admin, rolls[7], false)).status, 400);

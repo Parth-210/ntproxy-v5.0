@@ -85,7 +85,7 @@ r.post('/code/verify', h(async (req, res) => {
 
 r.get('/me', h(async (req, res) => {
   const u = await load(req, res);
-  return { user: u && { role: u.role, name: u.name, email: u.email, roll: u.roll || undefined, kind: u.kind, session: u.session_id || undefined,
+  return { scan: u?.kind !== 'full' && unseal('scan', cookies(req).nt_scan)?.name || undefined, user: u && { role: u.role, name: u.name, email: u.email, roll: u.roll || undefined, kind: u.kind, session: u.session_id || undefined,
     // Where a student who confirmed their code stopped, and how long a classroom PC stays signed in.
     next: u.kind === 'setup' ? (await hasPasskey(u.id) ? 'passkey' : 'register') : undefined, asked: u.kind === 'setup' ? await asked(u.id) : undefined, left: u.kind === 'projector' ? u.expires_at - Date.now() : undefined } };
 }));
@@ -118,7 +118,7 @@ r.post('/passkey/register', need('setup'), h(async (req, res) => {
   if (!saved) fail(409, 'You already have a passkey. Use it to sign in.', 'has-passkey');
   await q('DELETE FROM logins WHERE token_hash = $1', [req.user.token_hash]);
   await signIn(res, 'student', req.user.id);
-  return { ok: true, ...(await scanWith(req, { id: req.user.id, roll: req.user.roll })) };
+  return { ok: true, ...(await scanWith(req, res, { id: req.user.id, roll: req.user.roll })) };
 }));
 
 r.post('/passkey/options', h(async req => {
@@ -133,22 +133,22 @@ r.post('/passkey/login', h(async (req, res) => {
   if (a.authenticatorAttachment && a.authenticatorAttachment !== 'platform') fail(400, 'That passkey is on another phone. Open NTProxy there instead.');
   const c = await one(`DELETE FROM challenges WHERE id = $1 AND purpose = 'login' AND expires_at > now() RETURNING challenge`, [String(req.body.id)]) || fail(400, lost, 'expired');
   const k = await one(`SELECT k.*, s.roll FROM passkeys k JOIN students s ON s.id = k.student_id AND s.active WHERE k.id = $1`, [String(a.id)])
-    || fail(403, "This passkey isn't registered any more. Sign in with your email to set up a new one.", 'no-passkey');
+    || fail(403, 'Your old passkey was reset. Type your roll number to set up again.', 'no-passkey');
   const v = await wa.verifyAuthenticationResponse({
     response: a, expectedChallenge: c.challenge, expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: true,
     credential: { id: k.id, publicKey: new Uint8Array(k.public_key), counter: Number(k.counter), transports: k.transports }
   }).catch(e => { console.warn('Passkey not accepted:', e.message); });
   if (!v?.verified) fail(400, "Your passkey couldn't be checked. Please try again.");
   // Fails if an admin reset the passkey while this was being checked.
-  if (!await one('UPDATE passkeys SET counter = GREATEST(counter, $2), last_used_at = now() WHERE id = $1 RETURNING id', [k.id, v.authenticationInfo.newCounter])) fail(403, 'Your passkey was reset. Sign in with your email.', 'no-passkey');
+  if (!await one('UPDATE passkeys SET counter = GREATEST(counter, $2), last_used_at = now() WHERE id = $1 RETURNING id', [k.id, v.authenticationInfo.newCounter])) fail(403, 'Your old passkey was reset. Type your roll number to set up again.', 'no-passkey');
   await signIn(res, 'student', k.student_id);
-  return { ok: true, ...(await scanWith(req, { id: k.student_id, roll: k.roll })) };
+  return { ok: true, ...(await scanWith(req, res, { id: k.student_id, roll: k.roll })) };
 }));
-// A scan made before signing in is carried here as a sealed ticket and saved now.
-async function scanWith(req, student) {
-  if (!req.body.ticket) return {};
-  const t = unseal('scan', req.body.ticket);
-  return { scan: t ? await recordScan(t.session, student, t.at) : { result: 'late' } };
+// A scan made before signing in is held in a cookie, and saved now.
+async function scanWith(req, res, student) {
+  const held = cookies(req).nt_scan; if (!held) return {};
+  const t = unseal('scan', held), scan = t ? await recordScan(t.session, student, t.at) : { result: 'late' };
+  setCookie(res, 'nt_scan', '', 0); return { scan };
 }
 r.post('/passkey/reset', need('setup'), h(async req => {
   if (!await hasPasskey(req.user.id)) fail(409, 'You have no passkey to reset.');

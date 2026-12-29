@@ -1,6 +1,6 @@
 const { q, one } = require('../lib/db');
 const { h, fail, id } = require('../lib/http');
-const { load, need, seal } = require('../lib/auth');
+const { load, need, seal, setCookie } = require('../lib/auth');
 const { read } = require('../lib/qr');
 const { saveMarks, scanId, mine, classesOf, spare } = require('../lib/sessions');
 const { minAttendance } = require('../lib/config');
@@ -31,8 +31,10 @@ r.post('/scan', h(async (req, res) => {
   if (u?.kind === 'full' && u.role === 'student') return recordScan(session, u, at);
   const s = await lecture(session);
   if (!stillOpen(s, at)) return { result: 'closed' };
-  // Not signed in here. Hold the scan for 30 seconds while the phone verifies.
-  res.status(401).json({ code: 'verify', class: s.class_name, ticket: seal('scan', { session, at, until: Date.now() + 30e3 }) });
+  // Not signed in here. The scan is held for 10 minutes, long enough to set up a new phone, and signing in then counts it. It stays
+  // in a cookie the page can't read, so it can't be passed on, and it is still there if the phone closes the page meanwhile.
+  setCookie(res, 'nt_scan', seal('scan', { session, at, name: s.class_name.slice(0, 80), until: Date.now() + 600e3 }), 900e3);
+  res.status(401).json({ code: 'verify', class: s.class_name });
 }));
 
 /* A student's own record */

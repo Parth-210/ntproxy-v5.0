@@ -19,15 +19,15 @@ const Passkey = (() => {
     works: () => !!window.PublicKeyCredential && !Help.app,
     // Whether this phone can keep a passkey, which needs a screen lock. When it can't say, assume it can.
     ready: async () => { if (!window.PublicKeyCredential) return false; try { return await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(); } catch { return true; } },
-    async create(ticket) {
+    async create() {
       const { id, options: o } = await options('/passkey/register');
       const c = await navigator.credentials.create({ publicKey: { ...o, challenge: from(o.challenge), user: { ...o.user, id: from(o.user.id) }, excludeCredentials: [] } }).catch(plain(Date.now()));
-      return NT.api('/passkey/register', { body: { id, ticket, response: pack(c, ['attestationObject', 'clientDataJSON']) } });
+      return NT.api('/passkey/register', { body: { id, response: pack(c, ['attestationObject', 'clientDataJSON']) } });
     },
-    async use(ticket) {
+    async use() {
       const { id, options: o } = await options('/passkey');
       const c = await navigator.credentials.get({ publicKey: { ...o, challenge: from(o.challenge), allowCredentials: [] } }).catch(plain(Date.now()));
-      return NT.api('/passkey/login', { body: { id, ticket, response: pack(c, ['authenticatorData', 'clientDataJSON', 'signature', 'userHandle']) } });
+      return NT.api('/passkey/login', { body: { id, response: pack(c, ['authenticatorData', 'clientDataJSON', 'signature', 'userHandle']) } });
     }
   };
 })();
