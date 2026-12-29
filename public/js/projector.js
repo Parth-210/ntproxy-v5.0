@@ -246,33 +246,38 @@
   const queue = $('#queue'), asks = new Map(); let fedAsks; queue.append(el('h2', el('i'), el('b'), el('span', 'Are they here?')), el('div'));
   // Kept in the order they came, so the arrows know who is next. Whoever is marked leaves, whether by hand, by a scan or on another device.
   const heard = (l, now = []) => { for (const k of l.asked.values()) k.open = false; for (const k of now) l.asked.set(k.roll, { ...l.asked.get(k.roll), ...k, open: true }); };
-  const waiting = l => [...l.asked.values()].filter(k => (l.m.byRoll.has(k.roll) ? !l.m.of(k.roll).by : k.open && !k.done));
+  // More than six are shown by the end of their numbers, batch by batch, until every one is answered.
+  const turns = l => { const r = [...l.asked.keys()]; return l.lots ? r.sort((a, b) => a.localeCompare(b, 'en', { numeric: true })) : r; };
+  const waiting = l => { const left = () => turns(l).map(r => l.asked.get(r)).filter(k => (l.m.byRoll.has(k.roll) ? !l.m.of(k.roll).by : k.open && !k.done)), q = left(); if (l.lots ? !q.length : q.length > 6) { l.lots = !l.lots; return left(); } return q; };
   // An ordinary mark, which also works without internet. Only someone missing from the class list has to be added by the server first.
   async function decide(l, roll, present) {
     if (l.m.byRoll.has(roll)) return l.m.mark(roll, present); const k = l.asked.get(roll); if (!k || k.done) return; k.done = present ? 'in' : 'in no'; draw();
     try { await api('/requests/' + k.id, { body: { approve: present } }); if (!l.dead) toast(`${k.name}: ${present ? 'Added to the class and marked present' : 'Request rejected'}`); }
     catch (x) { if (l.dead || x.code === 'answered') return; k.done = null; toast(x.message); draw(); }
   }
+  // A click only chooses, so a stray one marks nobody. That one student is then answered, and nobody is chosen after.
+  let byClick = false; const pickOut = roll => { if (!L.m.popup) { if (L.m.text) L.m.escape(); over = null; calling = place = roll; byClick = true; draw(); } T.focus(); };
   // Chosen like anyone in the list below, and answered with the same two keys. The name shows only while there is room.
   const request = k => {
     const [a, n] = end(k.roll), why = WHY[k.unlisted ? 'list' : k.why];
-    return el('button.ask', { type: 'button', title: why, 'aria-label': `${k.name}, ${k.roll}, ${why}`, onclick: () => { if (!L.m.text && !L.m.popup) { calling = place = k.roll; draw(); } T.focus(); } }, el('b.num', a, el('strong', n)), el('span', k.name));
+    return el('button.ask', { type: 'button', title: why, 'aria-label': `${k.name}, ${k.roll}, ${why}`, onclick: () => pickOut(k.roll) }, el('b.num', el('i', a), el('strong', n)), el('span', k.name));
   };
   // Whatever has to make room, or closes up again, slides there.
   const glide = (list, change) => { const was = list.map(e => [e.offsetLeft, e.offsetTop]); change(); if (!calm.matches) list.forEach((e, i) => { const x = was[i][0] - e.offsetLeft, y = was[i][1] - e.offsetTop; if ((x || y) && e.offsetParent) e.animate([{ transform: `translate(${x}px,${y}px)` }, {}], { duration: 300, easing: SLIDE }); }); };
   function requests(l) {
     const q = l.askers, into = queue.lastChild; if (fedAsks !== l) { fedAsks = l; asks.clear(); into.replaceChildren(); queue.hidden = true; }
-    const fresh = q.filter(k => !asks.has(k.roll)), gone = [...asks].filter(([r]) => !q.some(k => k.roll === r)), size = () => { const n = into.children.length; queue.className = n < 3 ? 'names' : ''; queue.hidden = !n; };
+    const fresh = q.filter(k => !asks.has(k.roll)), gone = [...asks].filter(([r]) => !q.some(k => k.roll === r)), size = () => { if (!l.lots) into.querySelectorAll('h3').forEach(h => h.remove()); const n = into.children.length; queue.className = l.lots ? 'lots' + (l.askers.some(k => end(k.roll)[1].length > 2) ? ' wide' : '') : n < 3 ? 'names' : ''; queue.hidden = !n; };
+    const stack = () => { const at = into.scrollTop; let was; into.replaceChildren(...l.askers.flatMap(k => { const a = end(k.roll)[0], e = asks.get(k.roll), h = a !== was && el('h3', was = a); return h ? [h, e] : [e]; })); into.scrollTop = at; size(); };
     if (q.length) put(queue.querySelector('b'), 'textContent', `${q.length} couldn't scan`);
     if (fresh.length) {
       const from = fresh.map(k => cells.get(k.roll)?.getBoundingClientRect());
-      glide([...asks.values(), grid], () => { for (const k of fresh) { const e = request(k), next = q.slice(q.indexOf(k) + 1).map(x => asks.get(x.roll)).find(Boolean); asks.set(k.roll, e); if (next) next.before(e); else into.append(e); } size(); });
+      glide([...asks.values(), grid], () => { for (const k of fresh) { const e = request(k), next = q.slice(q.indexOf(k) + 1).map(x => asks.get(x.roll)).find(Boolean); asks.set(k.roll, e); if (next) next.before(e); else into.append(e); } if (l.lots) stack(); else size(); });
       // It rises out of its place in the list below.
       if (!calm.matches) { queue.animate([{ background: 'var(--met)' }, {}], { duration: 1100, easing: 'ease-out' }); fresh.forEach((k, i) => { const e = asks.get(k.roll), a = from[i], b = e.getBoundingClientRect(); e.style.transformOrigin = '0 0'; e.animate([a ? { transform: `translate(${a.left - b.left}px,${a.top - b.top}px) scale(${Math.min(1, a.width / b.width || 1)})`, opacity: .3 } : { transform: 'translateY(2rem) scale(.94)', opacity: 0 }, {}], { duration: 520, easing: SLIDE }); }); }
     }
     if (!gone.length) return;
     for (const [r, e] of gone) { asks.delete(r); e.inert = true; e.className = 'ask ' + (l.asked.get(r).done || (!l.m.byRoll.has(r) ? 'out' : l.m.of(r).present ? 'in' : 'in no')); }
-    setTimeout(() => { if (fedAsks === l) glide([...asks.values(), grid], () => { gone.forEach(([, e]) => e.remove()); size(); }); }, calm.matches ? 0 : 300);
+    setTimeout(() => { if (fedAsks === l) glide([...asks.values(), grid], () => { gone.forEach(([, e]) => e.remove()); if (l.lots) stack(); else size(); }); }, calm.matches ? 0 : 300);
   }
 
   /* Screen */
@@ -318,7 +323,7 @@
     if (fed !== l || all.some(s => !cells.has(s.roll))) {
       fed = l; cells = new Map(); const groups = new Map();
       for (const s of all) {
-        const [a, n] = end(s.roll), b = el('button', { type: 'button', 'aria-label': `${s.name}, ${s.roll}, mark present`, onclick: () => { over = null; l.m.mark(s.roll, true); T.focus(); } }, el('b.num', n), el('span', s.name));
+        const [a, n] = end(s.roll), b = el('button', { type: 'button', 'aria-label': `${s.name}, ${s.roll}`, onclick: () => pickOut(s.roll) }, el('b.num', n), el('span', s.name));
         cells.set(s.roll, b); groups.has(a) ? groups.get(a).push(b) : groups.set(a, [b]);
       }
       wide = all.some(s => end(s.roll)[1].length > 2) ? 1.35 : 1; grid.replaceChildren(dot, ...[...groups].map(([a, b]) => el('section', a && el('h3', a), el('div', b)))); return fit();
@@ -338,13 +343,15 @@
   // The arrows go through the list. It moves only when a key is pressed: if the student on screen scans by themselves, they stay
   // there as present, so the next Enter can never land on someone else.
   function call(by) {
+    byClick = false;
     // Whoever asked comes first, wherever the list was left.
     const q = L.askers.map(k => k.roll); if (!calling && by > 0 && q.length) { calling = place = q[0]; return draw(); }
-    const all = [...L.asked.keys(), ...L.m.students.map(s => s.roll).filter(r => !L.asked.has(r))], on = new Set([...q, ...L.m.unmarked.map(s => s.roll)]), at = all.indexOf(calling || place); let i = at;
+    const all = [...turns(L), ...L.m.students.map(s => s.roll).filter(r => !L.asked.has(r))], on = new Set([...q, ...L.m.unmarked.map(s => s.roll)]), at = all.indexOf(calling || place); let i = at;
     if (calling || !on.has(all[at])) { if (at < 0 && by < 0) i = all.length; do i += by; while (all[i] && !on.has(all[i])); }
     if (all[i]) calling = place = all[i]; else if (by > 0 || !calling) calling = place = null; draw();
   }
   function across(by) {
+    byClick = false;
     const g = cells.get(calling)?.closest('section'); if (!g) return call(by); const b = live(g), i = b.indexOf(cells.get(calling)), near = by > 0 ? g.nextSibling : g.previousSibling, next = near?.matches('section') && near;
     const to = b[i + by * g.rows] || (by > 0 && Math.floor(i / g.rows) < Math.floor((b.length - 1) / g.rows) ? b.at(-1) : next && live(next).at(by > 0 ? 0 : -1)); if (!to) return;
     calling = place = [...cells].find(([, x]) => x === to)[0]; draw();
@@ -352,7 +359,7 @@
   // Two presses that quick are one slip, which would mark the next student too.
   let last = 0; const answer = present => { if (performance.now() - last < 250) return; last = performance.now(); const r = calling, i = L.askers.findIndex(k => k.roll === r), done = L.m.of(r).by;
     // After a request comes the next one. After the last it stops, so one Enter too many never marks someone who did not ask.
-    if (i < 0) call(1); else calling = place = L.askers[i + 1]?.roll || null;
+    if (byClick) { byClick = false; calling = null; } else if (i < 0) call(1); else calling = place = L.askers[i + 1]?.roll || null;
     if (!done) decide(L, r, present);
   };
   // Undo says what the student is now, not only that something was undone.
@@ -363,7 +370,7 @@
     toast(u.all ? `${free} ${free === 1 ? 'student' : 'students'}: Unmarked` : `${m.byRoll.get(u.roll)?.name || u.roll}: ${!now.by ? 'Unmarked' : now.present ? 'Present' : 'Absent'}`, null, 1300);
   };
   // What each key does now. Pressing the words does the same.
-  const keys = (...list) => el('div.keys', list.filter(Boolean).map(x => x.nodeType ? x : (([k, t, fn]) => el(fn ? 'button' : 'span', fn && { type: 'button', onclick: () => { fn(); T.focus(); } }, el('kbd', k), t))(x)));
+  const keys = (...list) => el('div.keys', list.filter(Boolean).map(x => x.nodeType ? x : (([k, t, fn]) => el(fn ? 'button' + (/present$/i.test(t) ? '.yes' : /^(Absent|Reject)$/.test(t) ? '.no' : '') : 'span', fn && { type: 'button', onclick: () => { fn(); T.focus(); } }, el('kbd', k), t))(x)));
   const mark = p => el('em' + (p ? '' : '.no'), p ? 'Present' : 'Absent');
   let picked, clear; const SHOWN = 1000;
   function draw() {
