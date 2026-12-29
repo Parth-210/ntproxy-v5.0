@@ -1,6 +1,7 @@
 (() => {
-  const { api, el, icon, $, when } = NT, main = $('#main'), tabs = $('#tabs'); let me, cam = null, page, turn = 0, waiting, known, knownAt = 0;
+  const { api, el, icon, $, when } = NT, main = $('#main'), tabs = $('#tabs'); let me, cam = null, bits = null, page, turn = 0, waiting, known, knownAt = 0;
   const stop = () => { if (cam) { cam.off = true; cam.stream?.getTracks().forEach(t => t.stop()); } cam = null; };
+  const clear = () => { bits?.end(); bits = null; };
   const pages = { scan: ['Scan', scan, 'scan'], classes: ['Attendance', classes, 'chart'] };
   const enter = () => { main.classList.remove('fresh'); void main.offsetWidth; main.classList.add('fresh'); };
 
@@ -21,16 +22,16 @@
   let off; const slide = (x, ms) => { go(detail, { transform: `translate3d(${100 * x}%,0,0)` }, ms); go(main, { transform: lite || x === 1 && !ms ? '' : `translate3d(${-24 * (1 - x)}%,0,0)` }, ms); go(dim, { opacity: 1 - x }, ms); };
   function push(close) { clearTimeout(off); slide(1, 0); detail.style.visibility = 'visible'; detail.scrollTop = 0; detail.classList.remove('down'); detail.inert = false; main.inert = true; void detail.offsetWidth; slide(0, MS); watch(); over(ms => { detail.inert = true; main.inert = false; slide(1, ms); if (ms) watch(); clearTimeout(off); off = setTimeout(() => { detail.style.visibility = 'hidden'; main.style.transform = ''; }, calm.matches ? 0 : ms); close?.(); }); }
   detail.addEventListener('scroll', () => detail.classList.toggle('down', detail.scrollTop > 46), { passive: true });
-  // A scan's result comes up from the bottom. y: 1 is below the screen, 0 is open.
-  let gone; const lift = (y, ms) => { go(sheet, { transform: `translate3d(0,${105 * y}%,0)` }, ms); go(shade, { opacity: 1 - y }, ms); };
-  function rise(close) { clearTimeout(gone); for (const n of [main, tabs, detail]) n.inert = true; sheet.inert = false; lift(1, 0); sheet.style.visibility = shade.style.visibility = 'visible'; void sheet.offsetWidth; lift(0, MS); sheet.focus({ preventScroll: true }); over(ms => { main.inert = tabs.inert = false; sheet.inert = true; lift(1, ms); clearTimeout(gone); gone = setTimeout(() => { sheet.style.visibility = shade.style.visibility = 'hidden'; }, calm.matches ? 0 : ms); close(); }); }
+  // A scan's result comes up from the bottom, or takes the whole screen when the student is present. y: 1 is below the screen, 0 is open.
+  let gone, whole = false; const lift = (y, ms) => { go(sheet, whole ? { transform: 'none', opacity: 1 - y } : { transform: `translate3d(0,${105 * y}%,0)`, opacity: 1 }, ms); go(shade, { opacity: 1 - y }, ms); };
+  function rise(close, all = false) { clearTimeout(gone); whole = all; for (const n of [sheet, shade]) n.classList.toggle('whole', all); for (const n of [main, tabs, detail]) n.inert = true; sheet.inert = false; lift(1, 0); sheet.style.visibility = shade.style.visibility = 'visible'; void sheet.offsetWidth; lift(0, MS); sheet.focus({ preventScroll: true }); over(ms => { main.inert = tabs.inert = false; sheet.inert = true; lift(1, ms); clearTimeout(gone); gone = setTimeout(() => { sheet.style.visibility = shade.style.visibility = 'hidden'; }, calm.matches ? 0 : ms); close(); }); }
   shade.onclick = () => leave(MS); addEventListener('keydown', e => { if (e.key === 'Escape' && layer) leave(MS); });
   // They follow the finger, and finish at the speed it left with.
   let drag = null, dragged = 0; const roomy = n => n.scrollHeight > n.clientHeight + 1;
   document.addEventListener('pointerdown', e => {
     drag = null; if (e.button || !e.isPrimary || !e.target.closest) return; const q = e.target.closest('dialog[open]:not(.bye)'), b = { x: e.clientX, y: e.clientY, p: [] };
     if (q) { if (e.target !== q && !roomy(q) && !e.target.closest('input,textarea')) drag = { ...b, n: q, size: q.offsetHeight, up: true, move: y => { q.style.animation = 'none'; q.style.transition = 'none'; q.style.transform = `translate3d(0,${100 * y}%,0)`; }, end: shut => { q.style.transition = shut ? '' : `transform .3s ${EASE}`; q.style.transform = ''; if (shut) q.shut(); } }; }
-    else if (sheet.contains(e.target)) { if (!roomy(sheet)) drag = { ...b, n: sheet, size: sheet.offsetHeight, up: true, move: y => lift(y / 1.05, 0), end: (shut, ms) => shut ? leave(ms) : lift(0, MS) }; }
+    else if (sheet.contains(e.target)) { if (!whole && !roomy(sheet)) drag = { ...b, n: sheet, size: sheet.offsetHeight, up: true, move: y => lift(y / 1.05, 0), end: (shut, ms) => shut ? leave(ms) : lift(0, MS) }; }
     else if (layer && detail.contains(e.target)) drag = { ...b, n: detail, size: innerWidth, move: x => slide(Math.min(1, x), 0), end: (shut, ms) => shut ? leave(ms) : slide(0, MS) };
   });
   document.addEventListener('pointermove', e => {
@@ -65,20 +66,22 @@
   tabs.addEventListener('pointerup', letGo); tabs.addEventListener('pointercancel', letGo); tabs.addEventListener('contextmenu', e => e.preventDefault());
 
   function open(p) {
-    leave(0); stop(); waiting?.(); waiting = null; turn++; const first = !page; page = p; root.dataset.page = p; if (first) tabs.replaceChildren(glide, ...Object.entries(pages).map(([k, [n, , svg]]) => el('button', { 'data-p': k, onclick: () => choose(k) }, { svg }, el('span', n))));
+    leave(0); stop(); clear(); waiting?.(); waiting = null; turn++; const first = !page; page = p; root.dataset.page = p; if (first) tabs.replaceChildren(glide, ...Object.entries(pages).map(([k, [n, , svg]]) => el('button', { 'data-p': k, onclick: () => choose(k) }, { svg }, el('span', n))));
     for (const b of tabs.querySelectorAll('button')) b.dataset.p === p ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
     pill(!first);
     scrollTo(0, 0); pages[p][1](); enter();
   }
 
-  /* Reading the QR: the phone's own reader where it has one, else the bundled library. Harsh: light grey on white is pulled apart first. */
+  /* Reading the QR, and where it is in the picture: the phone's own reader where it has one, else the bundled library. Harsh: light grey on white is pulled apart first. */
   async function reader(plain) {
     const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
     // The picture, or only its middle when it is enlarged without a real camera zoom.
-    const part = (v, by, most, filter = 'none') => { const w = v.videoWidth / by, h = v.videoHeight / by, k = Math.min(1, most / Math.min(w, h)); c.width = w * k; c.height = h * k; g.filter = filter; g.drawImage(v, (v.videoWidth - w) / 2, (v.videoHeight - h) / 2, w, h, 0, 0, c.width, c.height); return c; };
-    if (!plain && 'BarcodeDetector' in window && (await BarcodeDetector.getSupportedFormats().catch(() => [])).includes('qr_code')) { const d = new BarcodeDetector({ formats: ['qr_code'] }); return async (v, by, harsh) => { if (!harsh && by <= 1) return (await d.detect(v))[0]?.rawValue; return (await d.detect(part(v, by, 1080, harsh ? 'brightness(.64) contrast(3)' : 'none')))[0]?.rawValue; }; }
-    if (!window.jsQR) return null;
-    return async (v, by, harsh) => { part(v, by, 720); const px = g.getImageData(0, 0, c.width, c.height).data; if (harsh) for (let i = 0; i < px.length; i++) px[i] = (px[i] - 150) * 2.4; return jsQR(px, c.width, c.height, { inversionAttempts: 'dontInvert' })?.data; };
+    const part = (v, by, most, filter = 'none') => { const w = v.videoWidth / by, h = v.videoHeight / by, k = Math.min(1, most / Math.min(w, h)); c.width = w * k; c.height = h * k; g.filter = filter; g.drawImage(v, (v.videoWidth - w) / 2, (v.videoHeight - h) / 2, w, h, 0, 0, c.width, c.height); back = p => [p.x / k + (v.videoWidth - w) / 2, p.y / k + (v.videoHeight - h) / 2]; return c; };
+    let back; const plainly = p => [p.x, p.y];
+    if (!plain && 'BarcodeDetector' in window && (await BarcodeDetector.getSupportedFormats().catch(() => [])).includes('qr_code')) { const d = new BarcodeDetector({ formats: ['qr_code'] }); return async (v, by, harsh) => { const own = !harsh && by <= 1, [q] = await d.detect(own ? v : part(v, by, 1080, harsh ? 'brightness(.64) contrast(3)' : 'none')); return q && { text: q.rawValue, at: q.cornerPoints?.map(own ? plainly : back) }; }; }
+    // Every other try is on a smaller picture, which takes half the time and is enough unless the code is far away.
+    if (!window.jsQR) return null; let quick = false;
+    return async (v, by, harsh) => { part(v, by, (quick = !quick) ? 480 : 720); const px = g.getImageData(0, 0, c.width, c.height).data; if (harsh) for (let i = 0; i < px.length; i++) px[i] = (px[i] - 150) * 2.4; const q = jsQR(px, c.width, c.height, { inversionAttempts: 'dontInvert' }), l = q?.location; return q && { text: q.data, at: [l.topLeftCorner, l.topRightCorner, l.bottomRightCorner, l.bottomLeftCorner].map(back) }; };
   }
   /* Zoom: the camera's own where it has one, otherwise the picture is enlarged. Two fingers or the buttons set it, and it is kept
      while the app is open. By itself it only goes closer, to a QR code that is too far away to read, and comes back when that is gone. */
@@ -118,16 +121,6 @@
     };
     set(zoom); return z;
   }
-  // The scan line: a beam with a tail of squares that keep reshuffling, like a QR code changing. Twelve patterns are drawn once on
-  // one long strip, and the tail only jumps from one to the next, so it costs a phone next to nothing.
-  function beam() {
-    const n = 40, rows = 12, k = 10, looks = 12, c = el('canvas', { width: n * k, height: rows * k * looks }), g = c.getContext('2d'), any = Math.random, cells = [];
-    for (let f = 0; f < looks; f++) for (let y = 0; y < rows; y++) for (let x = 0; x < n; x++) {
-      const i = y * n + x, near = (y + 1) / rows, side = Math.sin(Math.PI * (x + .5) / n); if (!f || any() < .45) cells[i] = any() < near ** 1.5 * .72 ? near ** 1.15 * side ** .6 * (.45 + .55 * any()) * (any() < .18 ? -1 : 1) : 0; // about half change each time
-      if (!cells[i]) continue; g.globalAlpha = Math.abs(cells[i]); g.fillStyle = cells[i] < 0 ? '#fff' : '#6cc5ef'; g.fillRect(x * k + .5, (f * rows + y) * k + .5, k - 1, y === rows - 1 ? k - 3 : k - 1); // the gap keeps one pattern from showing at the edge of the next
-    }
-    return el('div.beam', { 'aria-hidden': 'true' }, el('div.tail', c), el('i'));
-  }
   async function scan() {
     const box = el('div.cam'), tip = el('p.mut.tip'), say = (h, p, b, svg = 'scan') => box.replaceChildren(el('div.say', el('span.badge', { svg }), el('b', h), el('p', p), b || ''));
     main.replaceChildren(el('h1.off', 'Scan attendance'), box, tip);
@@ -153,13 +146,16 @@
     if (mine.off) return mine.stream.getTracks().forEach(t => t.stop());
     mine.stream.getVideoTracks()[0].onended = () => { if (!mine.off) open('scan'); }; // a call or another app took the camera, or it was blocked meanwhile
     const v = el('video', { playsinline: true, muted: true, autoplay: true }); v.muted = true; v.srcObject = mine.stream; const z = zoomer(v, mine.stream.getVideoTracks()[0], box), note = el('p.note', { role: 'status', hidden: true });
-    let line, tries = 0, wrong = 0, moved = performance.now() + 4000; const tick = () => { moved = performance.now(); if (!mine.off) v.requestVideoFrameCallback(tick); }; v.requestVideoFrameCallback?.(tick); box.replaceChildren(v, note, z.box); tip.replaceChildren(el('b', AIM)); await v.play().catch(() => {}); running(mine, tip);
+    // Where the code is on the screen, a little larger, for the squares to frame it.
+    const frame = at => { const W = box.clientWidth, H = box.clientHeight; if (at?.length !== 4) { const h = W * .3; return [[-h, -h], [h, -h], [h, h], [-h, h]].map(([x, y]) => [W / 2 + x, H * .44 + y]); } const k = Math.max(W / v.videoWidth, H / v.videoHeight) * z.by, p = at.map(([x, y]) => [W / 2 + (x - v.videoWidth / 2) * k, H / 2 + (y - v.videoHeight / 2) * k]), x = p.reduce((s, q) => s + q[0], 0) / 4, y = p.reduce((s, q) => s + q[1], 0) / 4; return p.map(q => [x + (q[0] - x) * 1.16, y + (q[1] - y) * 1.16]); };
+    const squares = () => { if (!bits && !calm.matches && window.Bits) { bits = Bits(box, lite); if (bits) { bits.mode(mine.mood || 'search'); dark.after(bits.c); } } };
+    let tries = 0, wrong = 0, moved = performance.now() + 4000; const tick = () => { moved = performance.now(); if (!mine.off) v.requestVideoFrameCallback(tick); }; v.requestVideoFrameCallback?.(tick); const dark = el('div.dark'); box.replaceChildren(v, dark, note, z.box); tip.replaceChildren(el('b', AIM)); await v.play().catch(() => {}); running(mine, tip);
     // A class is waiting and nothing was read for a while: offer help, without stopping the scan.
     const since = Date.now(), stuck = setInterval(() => { if (mine.off) return clearInterval(stuck); if (mine.need && Date.now() - since > 12e3) { clearInterval(stuck); box.append(el('button.cant', { onclick: () => { v.pause(); stop(); trouble(); } }, "Can't scan?")); } }, 1000);
     let hide; const warn = t => { if (note.textContent !== t) note.textContent = t; note.hidden = false; clearTimeout(hide); hide = setTimeout(() => { note.hidden = true; }, 3000); }; mine.warn = warn;
     while (!mine.off) {
       // Some phones have a reader that fails or never answers. Then the bundled one takes over.
-      const t = v.readyState >= 2 && await Promise.race([read(v, z.by, z.harsh && ++tries % 2).then(x => { wrong = 0; return x; }, () => { wrong++; }), new Promise(r => setTimeout(r, 2500, HUNG))]); if (mine.off) return;
+      const hit = v.readyState >= 2 && await Promise.race([read(v, z.by, z.harsh && ++tries % 2).then(x => { wrong = 0; return x; }, () => { wrong++; }), new Promise(r => setTimeout(r, 2500, HUNG))]), t = hit === HUNG ? hit : hit?.text; if (mine.off) return;
       if (t === HUNG) wrong += 3; if (wrong > 5) { wrong = 0; read = await reader(true) || read; } if (t === HUNG) continue;
       // A picture that stands still is a camera that stopped. It is started again, but not for ever.
       if (v.requestVideoFrameCallback && performance.now() - moved > 4000 && !document.hidden && thaws < 3) { thaws++; return open('scan'); }
@@ -168,18 +164,18 @@
       if (t && !m) { if (t !== closed.text || performance.now() - closed.at > 1200) { v.pause(); stop(); return other(t); } closed.at = performance.now(); }
       // The code on the screen changes all the time, so one that comes back is a photo of it.
       else if (m && mine.old.has(m[1])) warn('This QR code is old. Scan the one on the screen now.');
-      else if (m && await send(m[1], mine)) return;
-      if (!line) v.after(line = beam()); // after the first try, so drawing it never delays a scan
+      else if (m) { const sent = send(m[1], mine); squares(); bits?.lock(frame(hit.at)); if (await sent) return; bits?.lock(null); } // sent first, decorated after
+      squares(); // after the first try, so making them never delays a scan
       if (!t && !mine.off) z.seek(mine.open !== false); // not waited for: finding a far code never holds up the scanning
-      await new Promise(r => setTimeout(r, 60));
+      await new Promise(r => setTimeout(r, lite ? 60 : 25));
     }
   }
   const AIM = 'Point at the QR code', HUNG = {}; let thaws = 0;
   // Says which of the student's own classes is running. The camera stays on either way.
   async function running(mine, tip) {
     while (!mine.off) {
-      const now = await api('/my/now').catch(() => null); if (mine.off) return; const [c] = now || []; if (now) { mine.open = !!c?.open; mine.need = mine.open && !c.present; }
-      if (now) tip.replaceChildren(...(!c ? [el('b', 'No session active')] : c.present ? [el('b.on', "You're marked present"), el('span', c.name)] : c.open ? [el('b.on', c.name), el('span', 'Taking attendance')] : [el('b', 'Scanning has closed'), el('span', 'Your professor can still mark you')]));
+      const now = await api('/my/now').catch(() => null); if (mine.off) return; const [c] = now || []; if (now) { mine.open = !!c?.open; mine.need = mine.open && !c.present; bits?.mode(mine.mood = !c ? 'wait' : mine.need ? 'search' : 'rest'); }
+      if (now) tip.replaceChildren(...(!c ? [el('b', 'No session active'), bits && el('span', 'Play with me while you wait')].filter(Boolean) : c.present ? [el('b.on', "You're marked present"), el('span', c.name)] : c.open ? [el('b.on', c.name), el('span', 'Taking attendance')] : [el('b', 'Scanning has closed'), el('span', 'Your professor can still mark you')]));
       await new Promise(r => setTimeout(r, (c ? 15000 : 5000) + Math.random() * 2000));
     }
   }
@@ -204,7 +200,7 @@
     d.append(el('span.badge', { svg: url ? 'link' : 'scan' }), el('h1', url ? 'Link found' : pay ? 'Payment QR code' : 'Text found'), el('p.sub', pay ? 'Pay with your UPI app. ' : '', 'This is not an attendance QR code.'), el('div.panel.what', url && el('b', url.host), el('p', text)), url ? el('a.btn.wide', { href: url.href, target: '_blank', rel: 'noopener noreferrer' }, 'Open link') : '', copy, el('button.link', { onclick: () => leave(MS) }, 'Scan again'));
     navigator.vibrate?.(40); sheet.replaceChildren(d); rise(() => { closed = { text, at: performance.now() + 1500 }; open('scan'); });
   }
-  function result(r) { const good = ['present', 'already'].includes(r.result), d = el('div'); const mine = good && fetchClasses(true); if (r.result === 'present') mine.then(() => { just = r.room; }, () => {}); sheet.replaceChildren(d); rise(() => { const on = () => open(good ? 'classes' : 'scan'); r.result === 'present' ? Install.big(on) : on(); }); if (r.result === 'present') Install.ready(); Result(d, r, el('button.btn.wide', { onclick: () => leave(MS) }, good ? 'Done' : 'Scan again'), mine); if (r.result !== 'present') return; const top = layer;
+  function result(r) { const good = ['present', 'already'].includes(r.result), d = el('div'); const mine = good && fetchClasses(true); if (r.result === 'present') mine.then(() => { just = r.room; }, () => {}); sheet.replaceChildren(d); rise(() => { clear(); const on = () => open(good ? 'classes' : 'scan'); r.result === 'present' ? Install.big(on) : on(); }, good); if (r.result === 'present') Install.ready(); sheet.classList.toggle('drawn', good && !!bits); Result(d, r, el('button.btn.wide', { onclick: () => leave(MS) }, good ? 'Done' : 'Scan again'), mine); if (good && bits) { sheet.before(bits.c); bits.tick(d.querySelector('.badge')); } else bits?.lock(null); if (r.result !== 'present') return; const top = layer;
     Result.onward(d.querySelector('.btn.wide'), sheet, mine, () => { if (layer !== top) return; leave(MS); main.inert = tabs.inert = true; setTimeout(() => { if (!layer) main.inert = tabs.inert = false; }, 600); }); // a late tap on Done must not press what is behind it
   }
 
