@@ -3,7 +3,7 @@
 (() => {
   const { api, el, $ } = NT, host = $('#p-code'); if (location.pathname === '/practice' || /^#[0-9a-f-]{36}$/i.test(location.hash)) return;
   const cv = el('canvas', { id: 'wall', 'aria-hidden': 'true' }), say = el('canvas', { id: 'wall-say', role: 'img', hidden: true }), c = cv.getContext('2d'), T = $('#code'), still = matchMedia('(prefers-reduced-motion:reduce)'); host.prepend(cv, say);
-  const DIGIT = ['111101101101111', '010110010010111', '111001111100111', '111001011001111', '101101111001001', '111100111001111', '111100111101111', '111001010010010', '111101111101111', '111101111001111'], LETTER = { O: '010101101101010', S: '011100010001110', T: '111010010010010', U: '101101101101111', D: '110101101101110', E: '111100110100111', N: '10011101101110011001', P: '110101110100100', R: '110101110101101', A: '010101111101101', Y: '101101010010010', ' ': '0000000000', ':': '01010' }, SKY = 2, INK = 1, STEPS = 40, DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+  const DIGIT = ['111101101101111', '010110010010111', '111001111100111', '111001011001111', '101101111001001', '111100111001111', '111100111101111', '111001010010010', '111101111101111', '111101111001111'], LETTER = { M: '1000111011101011000110001', K: '101101110101101', O: '010101101101010', S: '011100010001110', T: '111010010010010', U: '101101101101111', D: '110101101101110', E: '111100110100111', N: '10011101101110011001', P: '110101110100100', R: '110101110101101', A: '010101111101101', Y: '101101010010010', ' ': '0000000000', ':': '01010' }, SKY = 2, INK = 1, STEPS = 40, DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
   let W, H, s, X = 0, Y, ox, oy, strip, shut, base, speed, lit, goal, seen, art, theme, slow = false, on = false, tick = 0, hot, today = 0;
   const pick = n => Math.random() * n | 0, at = (x, y) => y * X + x, square = col => { const k = document.createElement('canvas'), g = k.getContext('2d'), a = Math.max(2, Math.round(s * .84)); k.width = k.height = a; g.fillStyle = col; g.beginPath(); g.roundRect ? g.roundRect(0, 0, a, a, a * .24) : g.rect(0, 0, a, a); g.fill(); return k; };
 
@@ -50,7 +50,7 @@
   const each = (text, x, f) => { for (const k of text) { const g = glyph(k), w = g.length / 5; [...g].forEach((v, i) => { if (v === '1') f(x + i % w, i / w | 0, k); }); x += w + 1; } };
   // How many students were marked present today, once that is more than 100, on one line above the login.
   function line(u) {
-    const text = today + ' STUDENTS PRESENT TODAY', d = Math.min(3, devicePixelRatio || 1), g = say.getContext('2d'), p = Math.max(1, u * .16); say.width = wide(text) * u * d; say.height = 5 * u * d; say.style.width = wide(text) * u + 'px'; say.setAttribute('aria-label', today + ' students present today');
+    const text = today + ' STUDENTS MARKED TODAY', d = Math.min(3, devicePixelRatio || 1), g = say.getContext('2d'), p = Math.max(1, u * .16); say.width = wide(text) * u * d; say.height = 5 * u * d; say.style.width = wide(text) * u + 'px'; say.setAttribute('aria-label', today + ' students marked today');
     g.scale(d, d); g.fillStyle = document.documentElement.dataset.theme === 'dark' ? '#fff' : '#023047'; each(text, 0, (x, y, k) => { g.globalAlpha = k > '9' ? .55 : .9; g.beginPath(); g.roundRect ? g.roundRect(x * u, y * u, u - p, u - p, u * .2) : g.rect(x * u, y * u, u - p, u - p); g.fill(); });
   }
   let word; const clock = () => { const d = new Date(); return (d.getHours() + 11) % 12 + 1 + ':' + String(d.getMinutes()).padStart(2, '0'); };
