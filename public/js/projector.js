@@ -40,7 +40,7 @@
   const pc = !own && location.pathname === '/projector' && !/android|iphone|ipad|ipod/i.test(navigator.userAgent); let offer = null;
   // Opened once, this computer is a projector: NTProxy opens here from now on, until someone logs in on the normal page. Never who used it.
   if (pc) saved('nt-projector', '1');
-  const aim = () => ($('.first #get .btn') || $('#code')).focus();
+  const aim = () => $('#code').focus(); // the cursor waits in the password box, also beside step 1
   function desk() {
     if (!pc) return; if (app.matches) saved(HERE, '1'); document.body.classList.toggle('in-app', app.matches);
     const can = !app.matches && saved(HERE) !== '1' && ('install' in navigator || 'onbeforeinstallprompt' in window), first = can && saved(LATER) !== '1';
@@ -64,7 +64,7 @@
     // It is offered again only after the app was removed, so then the button comes back too.
     addEventListener('beforeinstallprompt', e => { e.preventDefault(); offer = e; saved(HERE, null); desk(); });
     addEventListener('appinstalled', () => { offer = null; saved(HERE, '1'); desk(); }); app.addEventListener('change', desk);
-    // A password typed straight away lands in its box, though Install is chosen first.
+    // A password typed straight away lands in its box, wherever the last click was.
     document.addEventListener('keydown', e => { if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey && !$('#p-code').hidden && !document.querySelector('dialog[open]')) $('#code').focus(); });
   }
   $('#peek').innerHTML = icon('eye'); $('#peek').onclick = () => { peek(!$('#peek').classList.contains('on')); $('#code').focus(); };
@@ -94,7 +94,7 @@
   let starting = false, shownAt = 0; const ready = () => [...document.querySelectorAll('#rooms .room:not(:disabled)')];
   function pick(b) {
     $('#rooms .on')?.classList.remove('on'); b.classList.add('on');
-    const k = (key, text) => el('span', el('kbd', key), text); $('#room-keys').replaceChildren(...(ready().length > 1 ? [k('↑ ↓', 'Choose')] : []), k('Enter', 'live' in b.dataset ? 'Continue' : 'Start'));
+    $('#room-keys').replaceChildren(el('p', 'Press ', el('kbd', 'Enter'), 'live' in b.dataset ? ' to continue attendance for ' : ' to start attendance for ', el('b', b.querySelector('b').textContent)), ready().length > 1 ? el('p', 'Another class? Move with ', el('kbd', '↑'), el('kbd', '↓')) : '');
   }
   document.addEventListener('keydown', e => {
     if ($('#p-choose').hidden || document.querySelector('dialog[open]') || e.ctrlKey || e.metaKey || e.altKey) return;
