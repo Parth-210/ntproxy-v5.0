@@ -44,7 +44,7 @@ const Stats = (() => {
         list('Classes with the lowest attendance', 'Open one to see who is missing.', classes.slice(0, 5), CLASS, go('classrooms'), 'No sessions in this period.'),
         list('Classes with the highest attendance', 'The best attended ones.', classes.slice(-5).reverse(), CLASS, go('classrooms'), 'No sessions in this period.'),
         list('Often marked by hand', 'At least 3 times, and at least half of the times they were present.', helped, [...who, ['By hand', p => `${p.hand} of ${p.a}`, 1]], go('students'), 'Nobody.'),
-        list('More than one passkey reset', 'Counted over the whole time.', again, [...who, ['Resets', p => p.resets, 1]], go('students'), 'Nobody.')),
+        list('More than one passkey reset', 'Counted over the whole time, without testers.', again, [...who, ['Resets', p => p.resets, 1]], go('students'), 'Nobody.')),
       el('h2.sec', 'Professors'), ...table(profs, [['Professor', p => p.name, 0, p => p.name], ['Classes', p => p.classes, 1, p => p.classes], ['Sessions', p => p.n, 1, p => p.n], ['Attendance', p => rate(p), 1, p => share(p.a, p.b)], ['Marked by hand', p => whole(p.hand, p.a), 1, p => share(p.hand, p.a)], ['Half scanned after', p => time(p.half), 1, p => p.half]], p => p.name, go('professors'), el('p.mut.none', 'No sessions in this period.')).body];
   }
   addEventListener('scroll', hide, true); addEventListener('hashchange', hide);

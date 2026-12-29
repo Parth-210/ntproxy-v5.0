@@ -8,6 +8,7 @@ CREATE TABLE students (
   program TEXT,
   branch TEXT,
   specialization TEXT,
+  tester BOOLEAN NOT NULL DEFAULT FALSE, -- tries things out, so their passkey resets are not counted
   active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );

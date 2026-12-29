@@ -18,7 +18,7 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
   const db = require('../lib/db'), { build } = require('../server'), qr = require('../lib/qr'), Phone = require('./phone'), codes = require('../lib/mail').capture();
   db.connect(url);
   await db.q('DROP SCHEMA public CASCADE'); await db.q('CREATE SCHEMA public'); await db.q(fs.readFileSync(path.join(__dirname, '../schema.sql'), 'utf8'));
-  await db.q('DROP TABLE report_images, reports, admin_log, mark_requests'); await db.q('ALTER TABLE professors DROP COLUMN seen_at'); for (let i = 0; i < 2; i++) await require('../lib/upgrade')(); // the live database got this table later, and every start asks again
+  await db.q('DROP TABLE report_images, reports, admin_log, mark_requests'); await db.q('ALTER TABLE professors DROP COLUMN seen_at'); await db.q('ALTER TABLE students DROP COLUMN tester'); for (let i = 0; i < 2; i++) await require('../lib/upgrade')(); // the live database got this table later, and every start asks again
   const N = 200, rolls = Array.from({ length: N }, (_, i) => 'UI24CS' + String(i + 1).padStart(3, '0')), mail = r => r.toLowerCase() + '@iiitsurat.ac.in';
   await db.q('INSERT INTO students (roll, name, email) SELECT x, $2 || x, lower(x) || $3 FROM unnest($1::text[]) x', [rolls, 'Student ', '@iiitsurat.ac.in']);
   await db.q(`INSERT INTO students (roll, name, email) VALUES ('UI24EC001','New Person','ui24ec001@iiitsurat.ac.in')`);
@@ -343,6 +343,13 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     const [c] = await ok(people[0].b('/my/classes')); assert.equal(c.name, 'DSA'); assert.equal(c.held, 3); assert.equal((await ok(people[0].b('/my/classes/' + room.id))).length, 3);
     const b = browser(); assert.equal((await signIn(b, mail(rolls[1]), true)).next, 'passkey'); await ok(b('/passkey/reset', {})); await ok(b('/passkey/reset', {})); assert.equal((await ok(b('/me'))).user.asked, true); assert.equal((await ok(browser()('/code', { email: mail(rolls[1]) }))).asked, true);
     const [q] = (await ok(admin('/admin/overview'))).waiting; assert.deepEqual([q.roll, q.asked], [rolls[1], 1]); assert.equal((await prof('/admin/overview')).status, 403); await ok(admin('/admin/resets/' + q.id, { approve: true }));
+    // Every approved reset is counted, by whoever it was made, but not those of testers.
+    const of = async i => { const s = (await ok(admin('/admin/people/students'))).find(s => s.roll === rolls[i]); return [s.resets, s.tester, s.id]; }, tally = async () => (await ok(admin('/admin/overview'))).resets_done, before = await tally(), [n1, t1, id1] = await of(1); assert.deepEqual([n1, t1], [1, false]); assert.ok(before >= 2);
+    assert.equal((await prof('/admin/students/bulk', { ids: [id1], act: 'tester' })).status, 403); assert.deepEqual(await ok(admin('/admin/students/bulk', { ids: [id1], act: 'tester' })), { done: 1 }); assert.deepEqual((await of(1)).slice(0, 2), [1, true]); assert.equal(await tally(), before - 1); assert.equal((await ok(admin('/admin/history')))[0].what, 'Marked as tester');
+    await ok(admin('/admin/students/bulk', { ids: [id1], act: 'untester' })); assert.equal(await tally(), before); assert.equal((await ok(admin('/admin/people/students/' + id1))).resets, 1);
+    // On the live database, whoever had a phone or a reset before the column was there becomes a tester, once.
+    await db.q('ALTER TABLE students DROP COLUMN tester'); await require('../lib/upgrade')(); assert.deepEqual((await of(1)).slice(0, 2), [1, true]); assert.equal((await db.one(`SELECT tester FROM students WHERE roll = 'UI24EC001'`)).tester, false);
+    await db.q('UPDATE students SET tester = FALSE'); await require('../lib/upgrade')(); assert.equal((await of(1))[1], false);
     assert.equal((await ok(people[1].b('/me'))).user, null); const o = await ok(browser()('/passkey/options', {})); assert.equal((await browser()('/passkey/login', { id: o.id, response: people[1].ph.get(o.options) })).data.code, 'no-passkey');
     // The lists: whole, with what the filters need, and counted by the same rule as everywhere else.
     const [L, S, P, C] = await Promise.all(['/lectures', '/people/students', '/people/professors', '/classrooms'].map(x => ok(admin('/admin' + x)))), n = async s => (await db.one(s)).n, top = await ok(admin('/admin/overview'));
