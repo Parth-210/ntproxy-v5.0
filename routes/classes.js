@@ -327,10 +327,11 @@ const COMMON = /^(password|passcode|projector|professor|attendance|ntproxy|iiit|
 function weak(p, who) {
   if (p.length < 8) return 'Use at least 8 characters.';
   if (p.length > 64) return 'Use 64 characters or fewer.';
-  // Ignoring digits and symbols, it must not just be their own name or email.
+  // Their own name or a common word is fine once 4 numbers that are hard to guess come with it.
   const word = p.replace(/[^\p{L}]/gu, ''), own = (who.name + ' ' + who.email.split('@')[0]).toLowerCase().split(/[^\p{L}]+/u).filter(x => x.length > 2);
-  if (word.length > 2 && own.join('').includes(word)) return "Don't use your own name. Students would guess it first.";
-  if (COMMON.test(p) || /^(.)\1+$/.test(p) || '01234567890123456789 98765432109876543210'.includes(p)) return 'That is too easy to guess. Choose another.';
+  const plain = n => /^(.)\1*$/.test(n) || '01234567890123456789 98765432109876543210'.includes(n), digits = p.replace(/\D/g, ''), hard = digits.length > 3 && !plain(digits) && !/^(19|20)\d\d$/.test(digits);
+  if (!hard && word.length > 2 && own.join('').includes(word)) return 'With your name, add 4 numbers that are hard to guess, not 1234 or a year.';
+  if (plain(p) || (!hard && COMMON.test(p))) return 'That is too easy to guess. Choose another.';
 }
 // Only the professor's own sign-in can read it. A projector sign-in never can.
 r.get('/projector-password', need('professor'), h(async req => {

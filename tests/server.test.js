@@ -124,7 +124,8 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
   await t.test('a projector can change only the lecture it started, and only until it ends', async () => {
     const X = { 'x-nt-screen': 'projector' }, pc = browser('Windows NT'), password = 'Blue mango 42';
     assert.equal((await ok(prof('/projector-password'))).set, false);
-    for (const bad of ['short1', 'password123', '12345678', 'Prof 12345', 'aaaaaaaaa']) assert.equal((await prof('/projector-password', { password: bad })).status, 400, bad);
+    for (const bad of ['short1', 'password123', '12345678', 'Prof 12345', 'aaaaaaaaa', 'profone123', 'ProfOne2026', 'profone1111', 'password1234', '99999999']) assert.equal((await prof('/projector-password', { password: bad })).status, 400, bad);
+    for (const fine of ['ProfOne7215', 'one@7215', 'college 5082']) await ok(prof('/projector-password', { password: fine }));
     await ok(prof('/projector-password', { password })); assert.match((await other('/projector-password', { password })).data.error, /easy to guess/);
     // The professor can read it back exactly as typed. The database alone shows nothing, and it opens for nobody else.
     assert.equal((await ok(prof('/projector-password'))).password, password); assert.equal((await ok(other('/projector-password'))).password, null);
