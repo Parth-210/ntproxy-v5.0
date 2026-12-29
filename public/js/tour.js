@@ -36,7 +36,7 @@ const Tour = (() => {
 
   /* The steps. Each gives its page, and what starts to move once it is there. */
   let me, shut, setNext;
-  const welcome = () => ({ node: el('div.page.hello', img('.logo'), el('h1', 'Welcome, ' + me.name), el('p.lead', 'See how NTProxy takes attendance, with an example class.'), el('p.promise', { svg: 'eye' }, 'Just watch and try. Nothing here is saved.')), next: 'Start' });
+  const welcome = () => ({ node: el('div.page.hello', img('.logo'), el('h1', 'Welcome, ' + me.name), el('p.promise', { svg: 'eye' }, 'One minute, and nothing here is saved')), next: 'Start' });
 
   function make() {
     const nav = el('div.it.new', { svg: 'plus' }, 'New class'), it = el('div.it.sel', CLASS), typed = el('span'), create = el('span.pill', 'Create'), veil = el('div.veil'), dlg = el('div.dlg', el('b', 'New class'), el('div.fld', typed), create), title = el('h3', CLASS), sub = el('p.mut', 'Now it needs its students');
@@ -45,7 +45,7 @@ const Tour = (() => {
       await m.wait(250); await m.write(typed, CLASS, 70); await m.wait(350); await h.to(create, 950); await h.press(create); m.free(m.to(veil, [{ opacity: 1 }, { opacity: 0 }], 600)); await m.go(dlg, 480);
       m.free(m.to(it, [{ height: '0px', opacity: 0 }, { height: '42px', opacity: 0, offset: .55 }, { height: '42px', opacity: 1 }], 950)); m.free(h.leave()); await m.wait(350); await m.come(title, 850); await m.come(sub, 850);
     }, el('div.win.mini', el('div.sidebar', el('div.nmx', img(), word()), el('div.it', { svg: 'home' }, 'Home'), el('div.cap', 'Classes'), it, nav), el('div.content', title, sub, [240, 330, 290].map(w => el('div.ghost', { style: `width:${w}px;margin-top:22px` }))), veil), dlg);
-    return { node: el('div.page', el('h1', 'One class for each subject'), el('p.lead', 'Press New class and give it a name.'), p.box, again(p.start)), start: p.start };
+    return { node: el('div.page', el('h1', 'Make a class for each subject'), p.box, again(p.start)), start: p.start };
   }
 
   function students() {
@@ -58,7 +58,7 @@ const Tour = (() => {
       await m.to(file, [{ transform: 'none', opacity: 1 }, { transform: 'translate(225px,-22px) rotate(4deg)', opacity: 1, offset: .55 }, { transform: 'translate(448px,0) scale(.55)', opacity: 0 }], 1700, { ease: EASE });
       lines.forEach((x, i) => m.free(m.come(x, 850, { y: 18, delay: i * 150 }))); for (let i = 1; i <= PEOPLE.length; i++) { n.textContent = `${i} students`; await m.wait(30 + i * 3); }
     }, sheet, cls, el('div.path', bar), file);
-    return { node: el('div.page', el('h1', 'Add everyone with one file'), el('p.lead', 'Use the student sheet you get for each subject, just as it is.'), el('p.best', Enroll.BEST), p.box, Enroll.howTo(), again(p.start)), start: p.start };
+    return { node: el('div.page', el('h1', 'Add everyone with one file'), el('p.lead', 'The student sheet you already have'), p.box, again(p.start)), start: p.start };
   }
 
   function password() {
@@ -70,28 +70,51 @@ const Tour = (() => {
       await m.wait(350); if (!calm) cont.animate([{ transform: 'none' }, { transform: 'scale(.96)' }, { transform: 'none' }], { duration: 480, easing: 'ease-in-out' }); await m.wait(420); m.free(m.go(login, 650)); await m.wait(250); await m.come(qr, 1000, { y: 0, s: .97 });
       for (let i = 1; i <= PEOPLE.length - EXAMPLE.absent.length; i++) { num.textContent = i; if (i % 5 === 0) paint(cv, QRS[i / 5]); await m.wait(110 + i * 7); }
     }, el('div.lab1', 'On your dashboard'), box, el('div.lab2', 'On the classroom PC'), pc, el('div.stand'), fly);
-    return { node: el('div.page', el('h1', 'One password starts attendance'), el('p.lead', `You choose it once. In class, type it at ${location.host}/projector on the classroom PC.`), p.box, again(p.start)), start: p.start };
+    return { node: el('div.page', el('h1', 'One password starts attendance'), el('p.lead', 'In class, type it at ', el('b', location.host + '/projector')), p.box, again(p.start)), start: p.start };
   }
 
+  // A phone that can't scan. Its request flies to the top of the classroom screen, one press answers it, and the phone knows at once.
+  function stuck() {
+    const who = PEOPLE[EXAMPLE.absent[0]], tip = el('i.tip'), send = el('span.pill', 'Send request', tip), eye = el('i.nocam', { svg: 'camera' }), side = (k, ...x) => el('div.ps' + k, x), n = PEOPLE.length - EXAMPLE.absent.length;
+    const cam = side('', eye, el('b', "Camera won't open"), send), wait = side('', el('div.orbit', Array.from({ length: 12 }, (_, i) => el('i', { style: `--a:${i * 30}deg;--d:${(i * .125 - 1.5).toFixed(3)}s` }))), el('b', 'Request sent'), el('small', 'Waiting')), tick = el('i.yes', { svg: 'check' }), done = side('', tick, el('b', "You're marked present"));
+    const cv = el('canvas'), num = el('strong'), P = el('i.p', 'P'), card = k => el('div.rq' + k, el('div', el('b', who.roll), who.name)), line = card(''), box = el('div.rbox', el('em', "1 couldn't scan"), line), cells = el('div.rcells', EXAMPLE.absent.map(i => el('i', PEOPLE[i].roll.slice(-2)))), fly = card('.flyer'), dot = el('div.dotback'); line.append(P, el('i.a', 'A'));
+    const phone = el('div.win.phonew', cam, wait, done), pc = el('div.win.pcw.big', el('div.in.qrin', cv, el('div.rside', num, el('span', `of ${PEOPLE.length} present`), box, cells))), UP = 'translateY(-94px)';
+    const p = picture(() => { cam.style.cssText = line.style.cssText = send.style.cssText = ''; gone(wait, done, box, fly, dot, tip); cells.style.cssText = 'transform:' + UP; [...cells.children].forEach(x => { x.style.cssText = ''; }); num.textContent = n; paint(cv, QRS[3]); }, async (m, s) => {
+      s.querySelector('.cur')?.remove(); m.free(m.come(phone, 1000, { x: -30, y: 0 })); await m.come(pc, 1000, { x: 30, y: 0 }); await m.wait(500);
+      if (!calm) eye.animate([0, -5, 5, -3, 2, 0].map(x => ({ transform: `translateX(${x}px)` })), { duration: 520 }); await m.wait(1000);
+      if (!calm) { tip.animate([{ opacity: 0, transform: 'translate(26px,40px) scale(1.5)' }, { opacity: .9, transform: 'scale(1.1)', offset: .45 }, { opacity: 1, transform: 'scale(.75)', offset: .6 }, { opacity: 0, transform: 'scale(1.7)' }], { duration: 1150, easing: 'ease-in-out' }); send.animate([{ transform: 'none' }, { transform: 'scale(.92)' }, { transform: 'none' }], { duration: 420, delay: 560, easing: 'ease-in-out' }); } await m.wait(950); m.free(m.go(cam, 400)); m.free(m.come(wait, 700, { y: 0, s: .96, delay: 480 }));
+      // It leaves the phone, and the list makes room for it at the top.
+      m.free(m.to(cells.firstChild, [{ opacity: 1 }, { opacity: 0 }], 400, { delay: 600 })); [...cells.children].slice(1).forEach(x => m.free(m.to(x, [{ transform: 'none' }, { transform: 'translateX(-48px)' }], 600, { delay: 850 }))); m.free(m.to(cells, [{ transform: UP }, { transform: 'none' }], 800, { delay: 800 })); m.free(m.to(box, [{ opacity: 0, transform: 'scale(.96)' }, { opacity: 1, transform: 'none' }], 700, { delay: 850 })); line.style.opacity = 0;
+      await m.to(fly, [{ opacity: 0, transform: 'translate(2px,244px) scale(.6)' }, { opacity: 1, transform: 'translate(34px,214px) scale(.72)', offset: .16 }, { opacity: 1, transform: 'translate(300px,62px) scale(1.08)', offset: .62 }, { opacity: 1, transform: 'translate(569px,126px) scale(1)' }], 1800, { ease: EASE }); await m.wait(330); line.style.opacity = 1; fly.style.opacity = 0;
+      if (calm) return; await m.wait(500); const h = hand(m, s); await h.to(P, 1100); await h.press(P); m.free(m.to(line, [{ background: 'var(--panel)' }, { background: 'var(--ok)' }], 260)); num.textContent = n + 1; num.animate([{ transform: 'scale(1.22)' }, { transform: 'none' }], { duration: 480, easing: SOFT });
+      // The answer goes back to the phone.
+      await m.to(dot, [{ opacity: 0, transform: 'translate(724px,143px) scale(.4)' }, { opacity: 1, offset: .15 }, { opacity: 1, transform: 'translate(420px,110px) scale(1.2)', offset: .5 }, { opacity: 0, transform: 'translate(110px,170px) scale(.5)' }], 1000, { ease: EASE });
+      m.free(m.go(wait, 350)); m.free(m.come(done, 700, { y: 0, s: .9, delay: 120 })); tick.querySelector('path').animate([{ strokeDashoffset: 30 }, { strokeDashoffset: 0 }], { duration: 650, delay: 320, fill: 'backwards', easing: EASE }); m.free(h.leave()); m.free(m.go(box, 500)); m.free(m.to(cells, [{ transform: 'none' }, { transform: UP }], 800, { delay: 200 }));
+    }, el('div.lab1.up', "Student's phone"), phone, el('div.lab2.up', 'Classroom PC'), pc, el('div.stand.big'), fly, dot);
+    return { node: el('div.page', el('h1', "Someone can't scan? Just press P"), el('p.lead', 'First check that they are in class'), p.box, again(p.start)), start: p.start };
+  }
+
+  // One thing to do at a time, in big letters, while the screen beside it glows where to do it.
   function practice() {
-    const f = el('iframe', { title: 'Practice classroom PC', allow: "fullscreen 'none'" }), B = t => el('b', t), who = PEOPLE[EXAMPLE.absent[1]], title = el('h1', 'Now you try'); let at = 0;
-    const list = [['Log in', ['Type ', B(PASS), ' and press Enter.'], '#code'], ['Choose the class', ['Press ', B('1'), ' or click it.'], '.room.on'], ['Students scan', ['They scan the QR with their phones. Watch them come in.'], ''], ['Mark one by hand', [`${who.name}'s phone is dead. Type `, B(who.roll.slice(-2)), ' and press Enter.'], '.find'], ['End the session', ['Press ', B('End session & log out'), ', then ', B('End & log out'), '.'], '#end']];
-    const li = list.map(([t, p]) => el('li', t, el('p', el('span', p))));
-    const set = n => { at = n; li.forEach((x, i) => { x.className = i < n ? 'ok' : i === n ? 'now' : ''; }); f.contentWindow?.postMessage({ point: list[n]?.[2] || '' }, location.origin); };
-    const redo = () => { title.textContent = 'Now you try'; setNext('Skip practice', true); set(0); f.contentWindow.location.replace('/practice'); };
+    const f = el('iframe', { title: 'Practice classroom PC', allow: "fullscreen 'none'" }), K = t => el('kbd', t), first = i => PEOPLE[i].name.split(' ')[0], [a, b] = EXAMPLE.absent; let at = 0;
+    const list = [['key', ['Type ', K(PASS), ' and press ', K('Enter')], '#code'], ['cap', ['Press ', K('1'), ' to choose the class'], '.room.on'], ['scan', ['Watch them scan'], ''], ['camera', [first(a) + "'s camera won't open. Press ", K('P')], '.ask .p'],
+      ['edit', [first(b) + ' has no phone. Type ', K(PEOPLE[b].roll.slice(-2)), ' and press ', K('Enter')], '.find'], ['out', ['All done? End the session'], '.side:not(.asks) #end,#ask:not([hidden]) .acts .btn:first-child']];
+    const say = el('div.do', { 'aria-live': 'polite' }), marks = list.map(() => el('i')), told = (icon, ...x) => { const n = el('div', el('span.ic', { svg: icon }), el('h1', x)); say.replaceChildren(n); if (!calm) n.animate([{ opacity: 0, transform: 'translateY(18px)' }, { opacity: 1, transform: 'none' }], { duration: 650, easing: SOFT }); };
+    const set = n => { if (n !== at || !say.firstChild) { if (list[n]) told(list[n][0], ...list[n][1]); else { told('check', 'You did it!'); say.firstChild.classList.add('ok'); } } at = n; marks.forEach((x, i) => { x.className = i < n ? 'ok' : i === n ? 'now' : ''; }); f.contentWindow?.postMessage({ point: list[n]?.[2] || '' }, location.origin); };
+    const redo = () => { setNext('Skip practice', true); set(0); f.contentWindow.location.replace('/practice'); };
     f.onload = () => { set(0); f.contentWindow.focus(); }; f.src = '/practice';
-    return { node: el('div.page', el('div.play', el('div.coach', el('span.tag', 'Practice, nothing is saved'), title, el('ol', li), again(redo)), el('div.pc', f))), next: 'Skip practice', soft: true, frame: f, start: () => set(at),
-      hear: what => { const n = { in: 1, live: 2, scanned: 3, marked: 4, ended: 5 }[what]; if (what === 'marked' && at < 2) return; if (n > at || what === 'live') set(n); if (what === 'ended') { title.textContent = 'You did it!'; setNext('Continue'); } } };
+    return { node: el('div.page', el('div.play', el('div.coach', el('span.tag', 'Your turn. Nothing is saved.'), say, el('div.steps6', { 'aria-hidden': 'true' }, marks), again(redo)), el('div.pc', f))), next: 'Skip practice', soft: true, frame: f, start: () => set(at),
+      hear: what => { const n = { in: 1, live: 2, scanned: 3, answered: 4, marked: 5, ended: 6 }[what]; if (/marked|answered/.test(what) && at < 2) return; if (n > at || what === 'live') set(n); if (what === 'ended') setNext('Continue'); } };
   }
 
   function ready() {
-    const c = (i, b, p) => el('div', el('i', { svg: i }), el('b', b), el('p', p)), t = el('span.tickbig', { svg: 'check' }), cards = [c('screen', `Open ${location.host}/projector`, 'On the classroom PC, in any browser.'), c('key', 'Type your projector password', 'It is always on your dashboard.'), c('scan', 'Choose your class', 'The QR opens. Students scan it.')];
-    return { node: el('div.page', t, el('h1.big1', 'From now on, all you need to take attendance is a screen and your projector password'), el('p.lead', 'In class, it is just these three steps.'), el('div.day', cards)), next: 'Show me',
+    const c = (i, ...b) => el('div', el('i', { svg: i }), el('b', b)), t = el('span.tickbig', { svg: 'check' }), cards = [c('screen', 'Open ', el('span', location.host + '/projector')), c('key', 'Type your password'), c('scan', 'Choose your class')];
+    return { node: el('div.page', t, el('h1.big1', 'From now on, all you need to take attendance is a screen and your projector password'), el('div.day', cards)), next: 'Show me',
       start: () => play(async m => { if (!calm) t.querySelector('path').animate([{ strokeDashoffset: 30 }, { strokeDashoffset: 0 }], { duration: 900, delay: 350, fill: 'backwards', easing: EASE }); cards.forEach((x, i) => m.free(m.come(x, 1000, { y: 22, delay: 450 + i * 260 }))); }) };
   }
 
   /* Around the steps */
-  const STEPS = [welcome, make, students, password, practice, ready], page = () => document.querySelector('.shell');
+  const STEPS = [welcome, make, students, password, stuck, practice, ready], page = () => document.querySelector('.shell');
   let root = null, step = 0, now = null, main, back, next, dots, ctx;
   setNext = (text, soft) => { next.replaceChildren(text); next.className = 'btn' + (soft ? ' soft' : ''); };
   function shell() {
@@ -126,10 +149,10 @@ const Tour = (() => {
   /* Then their own page: what it is for, and the two places to begin */
   async function point() {
     document.documentElement.classList.remove('touring'); await ctx.home(); if (root || shut) return; const has = ctx.has(), $ = NT.$; scrollTo(0, 0); page().inert = true;
-    const at = [[$('#main'), 'This is your dashboard', 'It stays on your own laptop, to manage and view attendance at any time. In class, attendance starts from the projector screen.', !(has.classes && has.password) && (() => el('div.two1', el('b', 'You only need to do two things here now'), el('span', { svg: 'plus' }, 'Add your classes'), el('span', { svg: 'key' }, 'Set your projector password')))],
-      [$('#new'), 'Add your classes here', 'When you have the student sheet for a subject, press New class. You can upload it there.'],
-      has.password ? [$('#pw'), 'Your projector password', 'You type it on the classroom PC. It stays right here, so you can always look it up.'] : [$('#pw'), 'Set your projector password', 'Choose it before your first class. It stays right here, so you can always look it up.'],
-      [$('#drawer [data-report]'), 'Something not working?', 'Press Report a problem and write what went wrong. You can add a screenshot too.']]; let i = 0;
+    const at = [[$('#main'), 'This is your dashboard', has.classes && has.password ? 'See and correct attendance here, any time.' : 'Just two things to do here now:', !(has.classes && has.password) && (() => el('div.two1', el('span', { svg: 'plus' }, 'Add your classes'), el('span', { svg: 'key' }, 'Set your projector password')))],
+      [$('#new'), 'Add your classes here', 'Press New class, then upload the student sheet.'],
+      has.password ? [$('#pw'), 'Your projector password', 'You type it in class. Forgot it? It is always here.'] : [$('#pw'), 'Set your projector password', 'You type it in class to start attendance.'],
+      [$('#drawer [data-report]'), 'Something not working?', 'Press it and write what went wrong.']]; let i = 0;
     const spot = el('div.spot', { style: 'opacity:0' }), note = el('div.note1', { role: 'dialog', 'aria-label': 'Where to begin', tabindex: -1, style: 'opacity:0' }), shade = el('div.shade'); document.body.append(shade, spot, note);
     const bye = () => { shut = null; shade.remove(); page().inert = false; note.inert = true; spot.style.opacity = note.style.opacity = 0; setTimeout(() => { spot.remove(); note.remove(); }, calm ? 0 : 700); };
     const move = by => { i += by; if (i >= at.length) return bye(); if (i < 0) { bye(); return go(STEPS.length - 1); } place(); };

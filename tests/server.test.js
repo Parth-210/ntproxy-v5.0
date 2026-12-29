@@ -18,7 +18,7 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
   const db = require('../lib/db'), { build } = require('../server'), qr = require('../lib/qr'), Phone = require('./phone'), codes = require('../lib/mail').capture();
   db.connect(url);
   await db.q('DROP SCHEMA public CASCADE'); await db.q('CREATE SCHEMA public'); await db.q(fs.readFileSync(path.join(__dirname, '../schema.sql'), 'utf8'));
-  await db.q('DROP TABLE report_images, reports, admin_log'); await db.q('ALTER TABLE professors DROP COLUMN seen_at'); for (let i = 0; i < 2; i++) await require('../lib/upgrade')(); // the live database got this table later, and every start asks again
+  await db.q('DROP TABLE report_images, reports, admin_log, mark_requests'); await db.q('ALTER TABLE professors DROP COLUMN seen_at'); for (let i = 0; i < 2; i++) await require('../lib/upgrade')(); // the live database got this table later, and every start asks again
   const N = 200, rolls = Array.from({ length: N }, (_, i) => 'UI24CS' + String(i + 1).padStart(3, '0')), mail = r => r.toLowerCase() + '@iiitsurat.ac.in';
   await db.q('INSERT INTO students (roll, name, email) SELECT x, $2 || x, lower(x) || $3 FROM unnest($1::text[]) x', [rolls, 'Student ', '@iiitsurat.ac.in']);
   await db.q(`INSERT INTO students (roll, name, email) VALUES ('UI24EC001','New Person','ui24ec001@iiitsurat.ac.in')`);
@@ -246,10 +246,48 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
   });
   await t.test('the scanner hears only about its own running classes', async () => {
     const c = (await ok(prof('/classrooms'))).find(x => x.name === 'Maths'), now = i => ok(people[i].b('/my/now')); assert.deepEqual(await now(60), []);
-    const { session } = await ok(prof(`/classrooms/${c.id}/start`, {})); assert.deepEqual(await now(60), [{ name: 'Maths', present: false, open: true }]); assert.deepEqual(await now(0), []);
-    await ok(people[60].b('/scan', scan(session))); assert.deepEqual(await now(60), [{ name: 'Maths', present: true, open: true }]);
-    await db.q("UPDATE sessions SET qr_closes_at = now() - interval '1 second' WHERE id = $1", [session]); assert.deepEqual(await now(61), [{ name: 'Maths', present: false, open: false }]);
+    const { session } = await ok(prof(`/classrooms/${c.id}/start`, {})); assert.deepEqual(await now(60), [{ name: 'Maths', present: false, open: true, asked: false }]); assert.deepEqual(await now(0), []);
+    await ok(people[60].b('/scan', scan(session))); assert.deepEqual(await now(60), [{ name: 'Maths', present: true, open: true, asked: false }]);
+    await db.q("UPDATE sessions SET qr_closes_at = now() - interval '1 second' WHERE id = $1", [session]); assert.deepEqual(await now(61), [{ name: 'Maths', present: false, open: false, asked: false }]);
     await ok(prof(`/sessions/${session}/end`, {})); assert.deepEqual(await now(60), []); assert.equal((await prof('/my/now')).status, 403);
+  });
+  // No camera, no passkey, no phone, not on the list: whoever sits in the class can still be marked present.
+  await t.test('a student who cannot scan is still marked, in every worst case', async () => {
+    const c = (await ok(prof('/classrooms'))).find(x => x.name === 'Maths'), R = `/classrooms/${c.id}/students`, list = (await ok(prof('/classrooms/' + c.id))).students.map(s => s.roll), out = people.find(p => !list.includes(p.roll)), [a, b] = list;
+    const { session } = await ok(prof(`/classrooms/${c.id}/start`, {})), hand = roll => prof(`/sessions/${session}/marks`, { marks: [{ id: randomUUID(), roll, present: true }] }), here = async roll => (await db.one('SELECT present FROM attendance WHERE session_id = $1 AND roll = $2', [session, roll]))?.present;
+    // Not on the class list: told so, added while the session runs, then marked by hand or by scanning again.
+    assert.equal((await ok(out.b('/scan', scan(session)))).result, 'not-listed'); assert.deepEqual((await ok(hand(out.roll))).missing, [out.roll]);
+    assert.equal((await ok(prof(R, { rolls: [out.roll] }))).added, 1); assert.equal(await here(out.roll), false); assert.equal((await ok(out.b('/scan', scan(session)))).result, 'present'); assert.equal(await here(out.roll), true);
+    // No working phone at all: by hand, also after the QR has closed, and also after the session has ended.
+    await db.q("UPDATE sessions SET qr_closes_at = now() - interval '1 second' WHERE id = $1", [session]); await ok(hand(a)); assert.equal(await here(a), true);
+    await ok(prof(`/sessions/${session}/end`, {})); assert.equal(await here(b), false); await ok(hand(b)); assert.equal(await here(b), true);
+    await ok(prof(R + '/remove', { rolls: [out.roll] })); await db.q('DELETE FROM sessions WHERE id = $1', [session]);
+  });
+  await t.test('a request marks nobody until it is approved, by the professor or with a reason by an admin', async () => {
+    const c = (await ok(prof('/classrooms'))).find(x => x.name === 'Maths'), R = `/classrooms/${c.id}/students`, list = (await ok(prof('/classrooms/' + c.id))).students.map(s => s.roll), [a, b, d] = list.map(r => people.find(p => p.roll === r)).filter(Boolean), out = people.find(p => !list.includes(p.roll));
+    assert.equal((await a.b('/my/request', { why: 'camera' })).data.code, 'none', 'only while a class is running');
+    const { session } = await ok(prof(`/classrooms/${c.id}/start`, {})), here = async roll => (await db.one('SELECT present, source FROM attendance WHERE session_id = $1 AND roll = $2', [session, roll])), state = async p => (await ok(p.b('/my/request'))).request.state, open = () => ok(prof('/requests?session=' + session));
+    // Pressed many times at once, it is one request, and it marks nobody.
+    const all = await Promise.all(Array.from({ length: 6 }, () => a.b('/my/request', { why: 'camera' }))); assert.ok(all.every(r => r.status === 200 && r.data.state === 'waiting' && !r.data.scanned)); assert.equal((await open()).length, 1); assert.equal((await here(a.roll)).present, false);
+    const id = all[0].data.id; assert.equal((await a.b('/requests/' + id, { approve: true })).status, 403); assert.equal((await other('/requests/' + id, { approve: true })).status, 404); assert.equal((await ok(other('/requests'))).length, 0); assert.equal((await admin('/requests/' + id, { approve: true })).status, 400, 'an admin gives a reason');
+    assert.equal((await ok(prof(`/sessions/${session}/live?from=9e15`))).asks.length, 1); assert.equal((await ok(prof('/overview'))).asks.length, 1); assert.equal((await ok(admin('/admin/overview'))).asks.length, 1);
+    await ok(prof('/requests/' + id, { approve: true })); assert.deepEqual(await here(a.roll), { present: true, source: 'professor' }); assert.equal(await state(a), 'present'); assert.equal((await prof('/requests/' + id, { approve: false })).data.code, 'answered', 'a late no can never undo it');
+    // Marked by hand on the projector: that answers the request too. Marked absent: refused.
+    await ok(b.b('/my/request', { why: 'scan' })); await ok(prof(`/sessions/${session}/marks`, { marks: [{ id: randomUUID(), roll: b.roll, present: true }] })); assert.equal(await state(b), 'present'); assert.equal((await open()).length, 0);
+    // Not on the list. The scan proves which class. Someone else's proof is worth nothing, and approving adds them.
+    const no = await ok(out.b('/scan', scan(session))); assert.equal(no.result, 'not-listed'); await ok(d.b('/my/request', { why: 'camera', ask: no.ask })); assert.equal((await ok(d.b('/my/request'))).request.scanned, false);
+    assert.equal((await out.b('/my/request', { why: 'list' })).data.code, 'none'); const o = await ok(out.b('/my/request', { why: 'list', ask: no.ask })); assert.ok(o.scanned && o.unlisted);
+    // The session ends, and an admin decides later.
+    await ok(prof(`/sessions/${session}/end`, {})); assert.equal((await open()).length, 2); await ok(admin('/requests/' + o.id, { approve: true, reason: 'Was in class' })); assert.deepEqual(await here(out.roll), { present: true, source: 'admin' }); assert.ok((await ok(prof('/classrooms/' + c.id))).students.some(s => s.roll === out.roll));
+    const last = (await open())[0]; await ok(prof('/requests/' + last.id, { approve: false })); assert.equal(await state(d), 'refused'); assert.equal((await here(d.roll)).present, false);
+    // No passkey on this phone: the scan is held, the email code says who it is, and the request goes to that class.
+    const again = (await ok(prof(`/classrooms/${c.id}/start`, {}))).session, lone = browser(); assert.equal((await lone('/scan', scan(again))).status, 401); await signIn(lone, mail(d.roll), true); const w = await ok(lone('/my/request', { why: 'passkey' })); assert.ok(w.scanned && w.session === again && w.state === 'waiting'); assert.equal((await ok(lone('/my/now')))[0].asked, true);
+    // The projector lists who waits, first come first, also someone who is not on the class list. It answers only for the session it is running.
+    const X = { 'x-nt-screen': 'projector' }, pc = browser('Windows NT'), go = (p, body) => pc(p, body, body ? 'POST' : 'GET', X), far = people.filter(p => !list.includes(p.roll) && p !== out)[0], mark = async roll => (await db.one('SELECT present, source FROM attendance WHERE session_id = $1 AND roll = $2', [again, roll])); await ok(go('/projector', { password: 'green mango 43' })); assert.equal((await go('/requests/' + w.id, { approve: true })).status, 404, 'not before it shows the session'); assert.equal((await ok(go(`/classrooms/${c.id}/start`, {}))).session, again);
+    const f = await ok(far.b('/my/request', { why: 'list', ask: (await ok(far.b('/scan', scan(again)))).ask })), asks = async () => (await ok(go(`/sessions/${again}/live?from=9e15`))).asks; assert.deepEqual(await asks(), [{ id: w.id, roll: d.roll, name: w.name, why: 'passkey', unlisted: false }, { id: f.id, roll: far.roll, name: f.name, why: 'list', unlisted: true }]);
+    await ok(go('/requests/' + f.id, { approve: true })); assert.deepEqual(await mark(far.roll), { present: true, source: 'professor' }); assert.deepEqual((await asks()).map(k => k.id), [w.id]); assert.ok((await ok(prof('/classrooms/' + c.id))).students.some(s => s.roll === far.roll));
+    await ok(prof(`/sessions/${again}/end`, {})); assert.notEqual((await go('/requests/' + w.id, { approve: true })).status, 200, 'not once it has ended'); assert.equal((await mark(d.roll)).present, false); await ok(prof('/requests/' + w.id, { approve: true })); assert.equal((await mark(d.roll)).present, true);
+    await ok(prof(R + '/remove', { rolls: [out.roll, far.roll] })); await db.q('DELETE FROM sessions WHERE id = ANY($1)', [[session, again]]); await db.q('DELETE FROM admin_log');
   });
   await t.test('scanning is open for 10 minutes, and adding 5 many times at once adds it once', async () => {
     const c = (await ok(prof('/classrooms'))).find(x => x.name === 'Maths'), { session } = await ok(prof(`/classrooms/${c.id}/start`, {}));

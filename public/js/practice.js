@@ -7,7 +7,7 @@
   for (const store of ['localStorage', 'sessionStorage']) Object.defineProperty(window, store, { value: { getItem: k => (k === 'nt-theme' ? theme : null), setItem() {}, removeItem() {} } });
 
   const came = D.students.filter((_, i) => !D.absent.includes(i)).map((s, i) => [(i * 8) % 21, s.roll]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
-  const marks = new Map(); let live = false, began = 0, inn = false, told = false;
+  const asker = D.students[D.absent[0]].roll; const marks = new Map(); let live = false, began = 0, inn = false, told = false;
   const all = () => [...marks].map(([r, m]) => [r, m.p, m.by]), say = (b, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } });
   // The pretend students scan one after another, and three never do.
   const scans = () => {
@@ -20,8 +20,8 @@
     if (p === '/projector') { if (String(b.password).trim().toLowerCase() !== D.password) return say({ error: "That password isn't right. The example password is on the left." }, 400); inn = true; tell('in'); return say({ name: 'Practice' }); }
     if (p === '/classrooms') return say([{ id: 1, name: D.name, students: D.students.length, live: null, last: null }]);
     if (p.endsWith('/start')) { live = true; began = Date.now(); told = false; marks.clear(); tell('live'); return say({ session: id }); }
-    if (p.endsWith('/live')) { const now = Date.now(), first = Math.floor(now / 1500), from = Math.max(first, +(/from=(\d+)/.exec(u) || [])[1] || 0), codes = []; for (let n = from; n <= first + 20; n++) codes.push({ n, in: n * 1500 - now, ...D.qr[n % D.qr.length] }); return say({ now, ended: false, marks: all(), size: D.students.length, closes_in: Math.max(0, began + 6e5 - now), codes }); }
-    if (p.endsWith('/marks')) { for (const m of b.marks) { if (m.undoes) marks.delete(m.roll); else marks.set(m.roll, { p: m.present, by: 'p' }); } if (b.marks.some(m => !m.undoes)) tell('marked'); return say({ marks: all(), missing: [] }); }
+    if (p.endsWith('/live')) { const now = Date.now(), first = Math.floor(now / 1500), from = Math.max(first, +(/from=(\d+)/.exec(u) || [])[1] || 0), codes = []; for (let n = from; n <= first + 20; n++) codes.push({ n, in: n * 1500 - now, ...D.qr[n % D.qr.length] }); return say({ now, ended: false, marks: all(), size: D.students.length, asks: told && !marks.has(asker) ? [{ id: 1, roll: asker, name: D.students[D.absent[0]].name, why: 'camera', unlisted: false }] : [], closes_in: Math.max(0, began + 6e5 - now), codes }); }
+    if (p.endsWith('/marks')) { for (const m of b.marks) { if (m.undoes) marks.delete(m.roll); else marks.set(m.roll, { p: m.present, by: 'p' }); } for (const m of b.marks) if (!m.undoes) tell(m.roll === asker ? 'answered' : 'marked'); return say({ marks: all(), missing: [] }); }
     if (p.endsWith('/end')) { live = false; const l = all(); inn = false; tell('ended'); return say({ total: D.students.length, present: l.filter(m => m[1]).length }); }
     if (p.endsWith('/everyone')) return say({ error: 'Not in the practice. Mark one student by hand instead.' }, 400);
     if (p === '/logout') { inn = false; return say({ ok: true }); }

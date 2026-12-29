@@ -3,7 +3,7 @@ const { h, fail, text, id } = require('../lib/http');
 const { need } = require('../lib/auth');
 const { ROLL, clean, readClassList } = require('../lib/csv');
 const { counted, state, classesOf } = require('../lib/sessions'), { dayTime } = require('../lib/time');
-const { clear, reset } = require('../lib/passkeys'), note = require('../lib/note'), stats = require('../lib/stats');
+const { clear, reset } = require('../lib/passkeys'), note = require('../lib/note'), asks = require('../lib/asks'), stats = require('../lib/stats');
 const r = require('express').Router();
 r.use(need('admin'));
 
@@ -34,6 +34,7 @@ r.get('/overview', h(async () => ({
     (SELECT count(*)::int FROM classrooms WHERE archived_at IS NULL) AS classrooms,
     (SELECT count(*)::int FROM sessions) AS lectures, (SELECT count(*)::int FROM reset_requests WHERE status = 'pending') AS resets`)),
   waiting: await q(`SELECT r.id, r.created_at, s.id AS student, s.name, s.roll, (SELECT count(*)::int FROM reset_requests x WHERE x.student_id = s.id) AS asked FROM reset_requests r JOIN students s ON s.id = r.student_id WHERE r.status = 'pending' ORDER BY r.created_at LIMIT 200`),
+  asks: await asks.waiting(),
   live: await q(short('s.ended_at IS NULL')), latest: (await q(short(counted))).slice(0, 6),
   reports: (await one('SELECT count(*)::int AS n FROM reports WHERE typed AND done_at IS NULL').catch(() => null))?.n || 0
 })));

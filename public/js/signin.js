@@ -18,24 +18,29 @@
   function email(value = '', note = '') {
     const e = err(note), input = el('input', { type: 'email', autocomplete: 'email', autocapitalize: 'off', spellcheck: 'false', placeholder: phone ? 'Roll number or email' : 'name@iiitsurat.ac.in', 'aria-label': phone ? 'Roll number or email' : 'College email', required: true }), go = el('button.go', { 'aria-label': 'Continue', svg: 'right' });
     input.value = value;
-    put(logo(96), held ? [el('h1', 'Set up this phone'), el('p.sub', `Your scan for ${held} is saved. Finish this once and you will be marked present.`)] : [el('h1', 'NTProxy'), trust()], el('form', { novalidate: true, onsubmit: ev => { ev.preventDefault(); run(go, e, async () => {
+    put(logo(96), asking ? [el('h1', 'Send a request'), el('p.sub', 'First we check that it is you, with a code to your college email.')] : held ? [el('h1', 'Set up this phone'), el('p.sub', `Your scan for ${held} is saved. Finish this once and you will be marked present.`)] : [el('h1', 'NTProxy'), trust()], el('form', { novalidate: true, onsubmit: ev => { ev.preventDefault(); run(go, e, async () => {
       let v = input.value.replace(/\s/g, '').toLowerCase(); if (EXAMPLES.hasOwnProperty(v)) { try { sessionStorage.removeItem('nt-demo'); } catch {} return location.assign('/demo/' + EXAMPLES[v]); }
       if (v && !v.includes('@')) v += '@iiitsurat.ac.in';
       if (!v && phone) throw new Error('Type your roll number.');
       const c = sent(); if (c?.email === v && Date.now() - c.at < CodeStep.WAIT) return code(c); // came back within the wait: that code still works
-      try { const r = await send(v); r.next === 'passkey' ? returning(v, r.asked) : code(r); } catch (x) { if (x.code === 'phone') return location.assign('/student'); if (x.code === 'browser') return put(Help.browser()); if (x.code === 'unknown' && phone) x.message = "That isn't on the college list. Type just your roll number, like ui24cs01. Still stuck? Tap Report a problem below."; throw x; }
+      try { const r = await send(v, asking); r.next === 'passkey' ? returning(v, r.asked) : code(r); } catch (x) { if (x.code === 'phone') return location.assign('/student'); if (x.code === 'browser') return put(Help.browser()); if (x.code === 'unknown' && phone) x.message = "That isn't on the college list. Type just your roll number, like ui24cs01. Still stuck? Tap Report a problem below."; throw x; }
     }); } }, el('div.pill.panel', input, go)), !phone && el('p', { style: 'margin-top:1.1rem;font-weight:500' }, 'For professors'), e, !phone && el('a.btn.soft', { href: '/projector', style: 'margin-top:2.5rem' }, 'Projector login'));
   }
   function code(c) {
     put(logo(64), CodeStep(c, { send: c => send(c.email, c.lost, c.request), back: () => email(c.email), async done(r) {
       keep(null);
-      if (r.role !== 'student') location.replace(HOME[r.role]); else if (r.next === 'register') setup(); else if (c.lost) await request(); else returning(c.email);
+      if (r.role !== 'student') location.replace(HOME[r.role]); else if (asking) { asking = false; try { await ask(); } catch (x) { if (r.next === 'register') setup(); else returning(c.email); NT.toast(x.message); } } else if (r.next === 'register') setup(); else if (c.lost) await request(); else returning(c.email);
     } }));
   }
 
   /* Passkeys */
   // The class whose QR was scanned before signing in here. It is counted on the way in, and the scan page shows the result.
   let held = null;
+  /* In class, and the passkey is in the way. A request needs to know who is asking: after the emailed code that is already known,
+     before it the code is asked for first. It never sets up or resets anything. */
+  let asking = false; const need = () => typeof Request === 'object' && Request.card ? null : new Promise((ok, no) => document.head.append(el('script', { src: '/js/request.js', onload: ok, onerror: () => no(new Error('This did not load. Check the internet and try again.')) })));
+  async function ask() { await need(); const r = await Request.ask('passkey'); try { sessionStorage.setItem('nt-scan', JSON.stringify({ result: 'asked', ...r })); } catch {} location.replace('/s'); }
+  const calm = known => { const box = el('div'); (async () => { await need(); const c = held ? { name: held } : known ? await Request.running() : {}; if (c) box.replaceChildren(Request.card(known ? ask : async () => { asking = true; email(); }, !known && !held ? 'In class right now? Your professor can still mark you present.' : '')); })().catch(() => {}); return box; };
   const home = r => { if (r?.scan || held) try { sessionStorage.setItem('nt-scan', JSON.stringify(r?.scan || { result: 'late' })); return location.replace('/s'); } catch {} location.replace('/student'); };
   const mine = () => saved('nt-pk', '1'); // this phone has a passkey, so next time no email is asked for
   async function usePasskey(to) {
@@ -54,7 +59,7 @@
       catch (x) { if (x.code === 'has-passkey') return returning(); if ([401, 403].includes(x.status)) return email('', 'Type your roll number once more to finish.'); Passkey.prepareCreate(); throw x; } // saved after all, or signed out meanwhile
       mine(); r.scan ? home(r) : install();
     }));
-    put(round('finger'), el('h1', 'Set up passkey'), el('p.sub', held ? `Use your fingerprint, face or screen lock. You will then be marked present for ${held}.` : 'Sign in with your fingerprint, face or screen lock from now on. No more codes.'), b, lock, e); const stuck = helped(e, () => [Help.passkey(), el('p.sub', Help.hand)]);
+    put(round('finger'), el('h1', 'Set up passkey'), el('p.sub', held ? `Use your fingerprint, face or screen lock. You will then be marked present for ${held}.` : 'Sign in with your fingerprint, face or screen lock from now on. No more codes.'), b, lock, e); const stuck = helped(e, () => [calm(true), Help.passkey()]);
     // Checked before the tap, and again when they come back from the settings.
     const look = async () => { if (!b.isConnected) return document.removeEventListener('visibilitychange', look); if (!document.hidden) lock.hidden = await Passkey.ready(); };
     document.addEventListener('visibilitychange', look); look(); Passkey.prepareCreate();
@@ -67,7 +72,7 @@
     b.onclick = async () => { const x = await run(b, e, () => usePasskey(to)); stuck(x); if (x?.cancelled) { other.className = 'btn soft wide'; other.textContent = 'Set up this phone'; } }; Passkey.prepareUse();
     put(logo(96), el('h1', to ? 'Use passkey' : held ? 'One more step' : 'NTProxy'), !to && !held && trust(), el('p.sub', asked ? 'Your reset request is waiting for approval. Your professor can also do it for you in class.' : to ? 'This account already has a passkey. Use the phone you set it up on.' : held ? `Your scan for ${held} is saved. Confirm that it's you.` : 'Sign in with your fingerprint, face or screen lock.'), b, e,
       to ? el('div.pair', link('Change email', () => email(to)), link('Lost or changed phone?', () => lost(to))) : other);
-    const stuck = helped(e);
+    const stuck = helped(to ? e : other, () => [calm(false)]); // the way to fix it comes first
   }
   async function lost(to) {
     const c = await NT.ask('Ask for a reset?', 'We first send a code to your college email, to check that it is you. Your professor can also do it for you in class.', [{ text: 'Cancel', kind: 'soft' }, { text: 'Send code', run: () => send(to, true) }]);
@@ -75,7 +80,7 @@
   }
   async function request() {
     await api('/passkey/reset', { method: 'POST' });
-    put(round('check'), el('h1', 'Request sent'), el('p.sub', 'Once it is approved, sign in with your email again to set up this phone. Until then your professor can mark you by hand.'), el('a.btn.wide', { href: '/' }, 'Done'));
+    put(round('check'), el('h1', 'Request sent'), el('p.sub', 'Once it is approved, sign in with your email again to set up this phone. Until then your professor can mark you by hand.'), calm(true), el('a.btn.wide', { href: '/' }, 'Done'));
   }
   // Asked right after the passkey. An iPhone keeps the app's sign-in apart from the browser's, so there it asks for the passkey once more.
   function install() {

@@ -1,10 +1,10 @@
 const { q, one } = require('../lib/db');
 const { h, fail, id } = require('../lib/http');
-const { load, need, seal, setCookie } = require('../lib/auth');
+const { load, need, seal, unseal, cookies, setCookie } = require('../lib/auth');
 const { read } = require('../lib/qr');
 const { saveMarks, scanId, mine, classesOf, spare } = require('../lib/sessions');
 const { minAttendance } = require('../lib/config');
-const device = require('../lib/device');
+const device = require('../lib/device'), asks = require('../lib/asks');
 const r = require('express').Router();
 
 const lecture = id => one(`SELECT s.id, s.classroom_id, s.name, s.started_at, s.ended_at, s.qr_closes_at, c.name AS class_name, p.name AS professor FROM sessions s
@@ -17,7 +17,7 @@ async function recordScan(session, student, at) {
   if (!stillOpen(s, at)) return { result: 'closed' };
   const show = { class: s.class_name, professor: s.professor, session: s.id, room: s.classroom_id };
   const before = await one('SELECT present, source, marked_at FROM attendance WHERE session_id = $1 AND roll = $2', [s.id, student.roll]);
-  if (!before) return { result: 'not-listed', ...show };
+  if (!before) return { result: 'not-listed', ...show, ask: seal('ask', { session: s.id, student: student.id, until: Date.now() + 3 * 3600e3 }) };
   const [m] = await saveMarks(s.id, [{ id: scanId(s.id, student.roll), roll: student.roll, present: true }], { source: 'scan', id: student.id });
   const now = await one('SELECT name, present, source, marked_at FROM attendance WHERE session_id = $1 AND roll = $2', [s.id, student.roll]);
   return { result: !m.present ? 'absent' : before.present ? 'already' : 'present', ...show, name: now.name, roll: student.roll, at: now.marked_at, by: now.source };
@@ -40,8 +40,21 @@ r.post('/scan', h(async (req, res) => {
 /* A student's own record */
 r.get('/my/classes', need('student'), h(async req => (await classesOf(req.user.roll, false, mine)).map(({ archived, ...c }) => ({ ...c, spare: spare(c.present, c.held), min: minAttendance }))));
 // Which of this student's own classes are taking attendance right now, so the scanner can say so.
-r.get('/my/now', need('student'), h(req => q(`SELECT c.name, a.present, (s.qr_closes_at > $2) AS open FROM sessions s JOIN attendance a ON a.session_id = s.id AND a.roll = $1 JOIN classrooms c ON c.id = s.classroom_id
-  WHERE s.ended_at IS NULL ORDER BY a.present, open DESC, s.started_at DESC`, [req.user.roll, new Date(req.arrivedAt)])));
+r.get('/my/now', need('student', 'setup'), h(req => q(`SELECT c.name, a.present, (s.qr_closes_at > $2) AS open, EXISTS (SELECT 1 FROM mark_requests k WHERE k.session_id = s.id AND k.student_id = $3 AND k.refused_at IS NULL) AS asked
+  FROM sessions s JOIN attendance a ON a.session_id = s.id AND a.roll = $1 JOIN classrooms c ON c.id = s.classroom_id WHERE s.ended_at IS NULL ORDER BY a.present, open DESC, s.started_at DESC`, [req.user.roll, new Date(req.arrivedAt), req.user.id])));
+/* Sitting in class, but the camera, the passkey or the class list is in the way */
+// The session is never taken from what the page says: it is the one whose QR they scanned, or one of their own classes running now.
+r.post('/my/request', need('student', 'setup'), h(async req => {
+  const u = req.user, why = ['camera', 'scan', 'passkey', 'list'].includes(req.body.why) ? req.body.why : 'scan';
+  const t = unseal('ask', req.body.ask), held = unseal('scan', cookies(req).nt_scan); let session = t?.student === u.id ? t.session : null;
+  if (!session && held) { const s = await lecture(held.session); if (s && (!s.ended_at || held.at <= +s.ended_at)) session = s.id; }
+  const scanned = !!session;
+  if (!session) session = (await one(`SELECT s.id FROM sessions s JOIN attendance a ON a.session_id = s.id AND a.roll = $1 WHERE s.ended_at IS NULL ORDER BY a.present, s.started_at DESC LIMIT 1`, [u.roll]))?.id;
+  if (!session || !await lecture(session)) fail(409, 'None of your classes is taking attendance right now.', 'none');
+  await q('INSERT INTO mark_requests (student_id, session_id, why, scanned) VALUES ($1,$2,$3,$4) ON CONFLICT (session_id, student_id) DO UPDATE SET scanned = mark_requests.scanned OR excluded.scanned', [u.id, session, why, scanned]);
+  return one(`${asks.SEE} WHERE k.student_id = $1 AND k.session_id = $2`, [u.id, session]);
+}));
+r.get('/my/request', need('student', 'setup'), h(async req => ({ request: await asks.latest(req.user.id) || null })));
 r.get('/my/classes/:id', need('student'), h(req => q(`SELECT s.id, s.name, s.started_at, a.present, a.source, a.marked_at FROM attendance a JOIN sessions s ON s.id = a.session_id
   WHERE a.roll = $1 AND s.classroom_id = $2 AND ${mine} ORDER BY s.started_at DESC`, [req.user.roll, id(req.params.id)])));
 module.exports = r;

@@ -131,18 +131,18 @@
     async function blocked(x) {
       const p = mine.perm = await allowed(), system = /system/i.test(x.message), can = !system && p?.state === 'prompt'; if (mine.off) return;
       NT.note(system ? 'Camera turned off for the browser in the phone settings' : 'Camera not allowed'); if (p) p.onchange = () => { if (!mine.off && p.state !== 'denied') open('scan'); }; // allowed in the settings: carry on by itself
-      loud('camera', 'Allow the camera', "NTProxy can't scan without it, so you can't be marked present.", can && !Help.ios ? '' : Help.camera(system), el('button.btn', { onclick: () => (Help.ios ? location.reload() : open('scan')) }, can || Help.ios ? 'Allow camera' : "I've allowed it")); navigator.vibrate?.([120, 80, 120]);
+      loud('camera', 'Allow the camera', "NTProxy can't scan without it.", can && !Help.ios ? '' : Help.camera(system), el('button.btn', { onclick: () => (Help.ios ? location.reload() : open('scan')) }, can || Help.ios ? 'Allow camera' : "I've allowed it")); navigator.vibrate?.([120, 80, 120]);
     }
-    let read = await reader(); if (mine.off) return;
-    if (!navigator.mediaDevices?.getUserMedia) return loud('scan', Help.app || !Help.chrome ? 'Open NTProxy in ' + (Help.ios ? 'Safari' : 'Chrome') : 'Update Chrome', "This browser can't use the camera." + (Help.ios ? ' Copy the link and paste it in Safari.' : ''), '', el('div', Help.browser().filter(n => n.classList.contains('btn'))));
-    if (!read) return say("Use your phone's camera app", "It opens NTProxy when you point it at the QR code. This browser can't scan by itself.");
+    let read = await reader(); if (mine.off) return; const unable = (f, ...x) => { f(...x); offer(mine, box); };
+    if (!navigator.mediaDevices?.getUserMedia) return unable(loud, 'scan', Help.app || !Help.chrome ? 'Open NTProxy in ' + (Help.ios ? 'Safari' : 'Chrome') : 'Update Chrome', "This browser can't use the camera." + (Help.ios ? ' Copy the link and paste it in Safari.' : ''), '', el('div', Help.browser().filter(n => n.classList.contains('btn'))));
+    if (!read) return unable(say, "Use your phone's camera app", "It opens NTProxy when you point it at the QR code. This browser can't scan by itself.");
     say('Starting the camera', '');
     // Still waiting for an answer: say which one to tap.
     const waiting = setTimeout(async () => { const p = await allowed(); if (mine.off || mine.stream || mine.done || (p && p.state !== 'prompt')) return; loud('camera', 'Tap Allow', 'Your phone is asking about the camera. NTProxy needs it to scan the QR code.', '', '', '.ask'); }, 700);
     // Coming straight back, the phone may not have let go of the camera yet, or may not list it for a moment, so it is asked again.
     const ask = async n => { try { return await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } }); } catch (x) { if (!n || mine.off || !['NotReadableError', 'AbortError', 'NotFoundError'].includes(x.name)) throw x; await new Promise(r => setTimeout(r, 250)); return ask(n - 1); } };
     try { mine.stream = await ask(6); clearTimeout(waiting); }
-    catch (x) { mine.done = true; clearTimeout(waiting); if (mine.off) return; if (x.name !== 'NotAllowedError') NT.note('The camera did not start: ' + x.name); return x.name === 'NotAllowedError' ? blocked(x) : say('The camera did not start', "Close other apps using it, or use your phone's camera app.", again); }
+    catch (x) { mine.done = true; clearTimeout(waiting); if (mine.off) return; if (x.name !== 'NotAllowedError') NT.note('The camera did not start: ' + x.name); return x.name === 'NotAllowedError' ? blocked(x).then(() => offer(mine, box)) : unable(say, 'The camera did not start', "Close other apps using it, or use your phone's camera app.", again); }
     if (mine.off) return mine.stream.getTracks().forEach(t => t.stop());
     mine.stream.getVideoTracks()[0].onended = () => { if (!mine.off) open('scan'); }; // a call or another app took the camera, or it was blocked meanwhile
     const v = el('video', { playsinline: true, muted: true, autoplay: true }); v.muted = true; v.srcObject = mine.stream; const z = zoomer(v, mine.stream.getVideoTracks()[0], box), note = el('p.note', { role: 'status', hidden: true });
@@ -151,7 +151,7 @@
     const squares = () => { if (!bits && !calm.matches && window.Bits) { bits = Bits(box, lite); if (bits) { bits.mode(mine.mood || 'search'); dark.after(bits.c); } } };
     let tries = 0, wrong = 0, moved = performance.now() + 4000; const tick = () => { moved = performance.now(); if (!mine.off) v.requestVideoFrameCallback(tick); }; v.requestVideoFrameCallback?.(tick); const dark = el('div.dark'); box.replaceChildren(v, dark, note, z.box); tip.replaceChildren(el('b', AIM)); await v.play().catch(() => {}); running(mine, tip);
     // A class is waiting and nothing was read for a while: offer help, without stopping the scan.
-    const since = Date.now(), stuck = setInterval(() => { if (mine.off) return clearInterval(stuck); if (mine.need && Date.now() - since > 12e3) { clearInterval(stuck); box.append(el('button.cant', { onclick: () => { v.pause(); stop(); trouble(); } }, "Can't scan?")); } }, 1000);
+    const since = Date.now(), stuck = setInterval(() => { if (mine.off) return clearInterval(stuck); if (mine.need && Date.now() - since > 12e3) { clearInterval(stuck); box.append(el('button.cant', { onclick: () => { v.pause(); stop(); trouble(mine); } }, "Can't scan?")); } }, 1000);
     let hide; const warn = t => { if (note.textContent !== t) note.textContent = t; note.hidden = false; clearTimeout(hide); hide = setTimeout(() => { note.hidden = true; }, 3000); }; mine.warn = warn;
     while (!mine.off) {
       // Some phones have a reader that fails or never answers. Then the bundled one takes over.
@@ -174,8 +174,8 @@
   // Says which of the student's own classes is running. The camera stays on either way.
   async function running(mine, tip) {
     while (!mine.off) {
-      const now = await api('/my/now').catch(() => null); if (mine.off) return; const [c] = now || []; if (now) { mine.open = !!c?.open; mine.need = mine.open && !c.present; bits?.mode(mine.mood = !c ? 'wait' : mine.need ? 'search' : 'rest'); }
-      if (now) tip.replaceChildren(...(!c ? [el('b', 'No session active'), bits && el('span', 'Play with me while you wait')].filter(Boolean) : c.present ? [el('b.on', "You're marked present"), el('span', c.name)] : c.open ? [el('b.on', c.name), el('span', 'Taking attendance')] : [el('b', 'Scanning has closed'), el('span', 'Your professor can still mark you')]));
+      const now = await api('/my/now').catch(() => null); if (mine.off) return; const [c] = now || []; if (now) { mine.open = !!c?.open; mine.need = mine.open && !c.present; mine.asked = !!c?.asked; bits?.mode(mine.mood = !c ? 'wait' : mine.need ? 'search' : 'rest'); }
+      if (now) tip.replaceChildren(...(!c ? [el('b', 'No session active'), bits && el('span', 'Play with me while you wait')].filter(Boolean) : c.present ? [el('b.on', "You're marked present"), el('span', c.name)] : c.open ? [el('b.on', c.name), el('span', c.asked ? 'Request sent, waiting for approval' : 'Taking attendance')] : [el('b', 'Scanning has closed'), el('span', 'Your professor can still mark you')]));
       await new Promise(r => setTimeout(r, (c ? 15000 : 5000) + Math.random() * 2000));
     }
   }
@@ -190,8 +190,31 @@
       return false;
     }
   }
+  /* In class, but can't scan */
+  // Under a camera that can't work, as soon as one of their classes is running.
+  async function offer(mine, box) {
+    while (!mine.off && !mine.stream) {
+      const c = await Request.running(), n = box.querySelector('.loud,.say'); if (mine.off || mine.stream) return;
+      if (c && n && !n.querySelector('.calm')) { n.classList.add('easy'); n.append(Request.card(() => request('camera'), '', c.asked)); return; }
+      await new Promise(r => setTimeout(r, 7000));
+    }
+  }
+  const request = async (why, proof) => { const r = await Request.ask(why, proof); stop(); if (r.state === 'waiting') return asked(r); if (layer) leave(0); clear(); result(Request.answer(r)); };
+  function asked(r) {
+    if (layer) leave(0); stop(); clear(); const d = el('div'); let shut = () => open('classes'); if (!calm.matches && window.Bits) bits = Bits(sheet, lite);
+    sheet.replaceChildren(d); sheet.classList.toggle('drawn', !!bits); Request.wait(d, r, el('button.btn.wide', { onclick: () => leave(MS) }, 'Done'), a => { pending.replaceChildren(); shut = result(a, d); }); rise(() => { clear(); shut(); }, true);
+    if (bits) { bits.mode('rest'); sheet.before(bits.c); bits.work(d.querySelector('.badge')); }
+  }
+  // Asked earlier: the answer may have come since. An approval is shown once, like a scan. Waiting shows above the classes.
+  const pending = el('div'); let looked = 0;
+  async function follow() {
+    if (!Request.pending() || layer || Date.now() - looked < 5000) return; looked = Date.now(); const r = await Request.latest().catch(() => undefined); if (r === undefined || layer) return; if (!r) return Request.forget();
+    if (r.state === 'waiting') return pending.replaceChildren(el('button.panel.card.asked', { onclick: () => asked(r) }, el('span.two', el('b', r.class), el('i', { svg: 'clock' }), el('span.mut', 'Request sent, waiting for approval'))));
+    pending.replaceChildren(); if (cam) stop(); result(Request.answer(r));
+  }
+  setInterval(() => { if (!document.hidden && Request.pending()) follow(); }, 10000);
   const box = mine => mine === cam && main.querySelector('.cam video'); // its last picture stays behind the result
-  function trouble() { sheet.replaceChildren(el('div.found.fresh', el('span.badge', { svg: 'scan' }), el('h1', "Can't scan?"), Help.scan(), el('button.btn.wide', { onclick: () => leave(MS) }, 'Scan again'), NT.tell())); rise(() => open('scan')); NT.note('Pressed "Can\'t scan?"'); }
+  function trouble(mine) { sheet.replaceChildren(el('div.found.fresh.help', el('h1', "Can't scan?"), Help.scan(), Request.card(() => request('scan'), '', mine.asked), el('div.after', el('button.link', { onclick: () => leave(MS) }, 'Scan again'), NT.tell()))); rise(() => open('scan')); NT.note('Pressed "Can\'t scan?"'); }
   // An ordinary QR code: a link opens only when tapped, with the site's real name in bold. It never touches attendance.
   let closed = { text: '', at: 0 };
   function other(text) {
@@ -200,8 +223,8 @@
     d.append(el('span.badge', { svg: url ? 'link' : 'scan' }), el('h1', url ? 'Link found' : pay ? 'Payment QR code' : 'Text found'), el('p.sub', pay ? 'Pay with your UPI app. ' : '', 'This is not an attendance QR code.'), el('div.panel.what', url && el('b', url.host), el('p', text)), url ? el('a.btn.wide', { href: url.href, target: '_blank', rel: 'noopener noreferrer' }, 'Open link') : '', copy, el('button.link', { onclick: () => leave(MS) }, 'Scan again'));
     navigator.vibrate?.(40); sheet.replaceChildren(d); rise(() => { closed = { text, at: performance.now() + 1500 }; open('scan'); });
   }
-  function result(r) { const good = ['present', 'already'].includes(r.result), d = el('div'); const mine = good && fetchClasses(true); if (r.result === 'present') mine.then(() => { just = r.room; }, () => {}); sheet.replaceChildren(d); rise(() => { clear(); const on = () => open(good ? 'classes' : 'scan'); r.result === 'present' ? Install.big(on) : on(); }, good); if (r.result === 'present') Install.ready(); sheet.classList.toggle('drawn', good && !!bits); Result(d, r, el('button.btn.wide', { onclick: () => leave(MS) }, good ? 'Done' : 'Scan again'), mine); if (good && bits) { sheet.before(bits.c); bits.tick(d.querySelector('.badge')); } else bits?.lock(null); if (r.result !== 'present') return; const top = layer;
-    Result.onward(d.querySelector('.btn.wide'), sheet, mine, () => { if (layer !== top) return; leave(MS); main.inert = tabs.inert = true; setTimeout(() => { if (!layer) main.inert = tabs.inert = false; }, 600); }); // a late tap on Done must not press what is behind it
+  function result(r, into) { const good = ['present', 'already'].includes(r.result), d = into || el('div'); const mine = good && fetchClasses(true); if (r.result === 'present') mine.then(() => { just = r.room; }, () => {}); const shut = () => { const on = () => open(good || r.result === 'refused' ? 'classes' : 'scan'); r.result === 'present' ? Install.big(on) : on(); }; if (!into) { sheet.replaceChildren(d); if (good && !bits && !calm.matches && window.Bits) { bits = Bits(sheet, lite); bits?.mode('rest'); } rise(() => { clear(); shut(); }, good); } if (r.result === 'present') Install.ready(); sheet.classList.toggle('drawn', good && !!bits); Result(d, r, r.ask ? [el('button.btn.wide', { onclick: async e => { const free = NT.spin(e.currentTarget); try { await request('list', r.ask); } catch (x) { NT.toast(x.message); free(); } } }, 'Send request'), el('button.link', { onclick: () => leave(MS) }, 'Scan again')] : el('button.btn.wide', { onclick: () => leave(MS) }, good || r.result === 'refused' ? 'Done' : 'Scan again'), mine); if (good && bits) { sheet.before(bits.c); bits.tick(d.querySelector('.badge')); } else bits?.rest(); if (r.result !== 'present') return shut; const top = layer;
+    Result.onward(d.querySelector('.btn.wide'), sheet, mine, () => { if (layer !== top) return; leave(MS); main.inert = tabs.inert = true; setTimeout(() => { if (!layer) main.inert = tabs.inert = false; }, 600); }); return shut; // a late tap on Done must not press what is behind it
   }
 
   const load = async (title, get, draw) => { const mine = turn, ready = waiting = NT.loading(main, 4); try { const d = await get(); if (mine !== turn) return; ready(); main.replaceChildren(self(), el('h1', title), ...draw(d), NT.tell()); if (just) reward(d); } catch (x) { if (mine !== turn) return; ready(); if (x.status === 401) return location.replace('/'); main.replaceChildren(self(), el('h1', title), NT.nothing('x', 'This did not load', x.message, el('button.btn.soft', { onclick: () => load(title, get, draw) }, 'Try again')), NT.tell()); } };
@@ -247,7 +270,8 @@
     NT.ask('How it works', el('div.film', say, v), [{ text: 'Got it' }], 'demo');
   }
   function classes() {
-    const draw = list => (list.length ? [Install.due() ? invite(classes, el('button.link', { onclick: () => { Install.later(); classes(); } }, 'Not now')) : '', ...total(list), ...sorted(list).map(c => el('button.panel.card.cls' + (perfect(c) ? '.pf' : ''), { 'data-c': c.id, onclick: () => one(c) }, el('span.two', el('b', c.name), el('b' + (perfect(c) ? '.star' : ''), perfect(c) && { svg: 'star' }, c.held ? Math.round(100 * c.present / c.held) + '%' : ''), el('span.mut', c.professor), el('span.mut', c.held ? `${c.present} of ${c.held}` : 'No sessions yet')), c.held ? el('span.meter', el('i.' + tone(c), { style: `width:${100 * c.present / c.held}%` })) : '', perfect(c) || brief(c) ? el('span.mut.say', tell(c)) : ''))] : [NT.nothing('people', 'No classes yet', `Your professor adds you with your roll number, ${me.roll}.`, el('button.btn.soft', { onclick: demo }, 'Show demo'))]);
+    follow();
+    const draw = list => [pending, ...(list.length ? [Install.due() ? invite(classes, el('button.link', { onclick: () => { Install.later(); classes(); } }, 'Not now')) : '', ...total(list), ...sorted(list).map(c => el('button.panel.card.cls' + (perfect(c) ? '.pf' : ''), { 'data-c': c.id, onclick: () => one(c) }, el('span.two', el('b', c.name), el('b' + (perfect(c) ? '.star' : ''), perfect(c) && { svg: 'star' }, c.held ? Math.round(100 * c.present / c.held) + '%' : ''), el('span.mut', c.professor), el('span.mut', c.held ? `${c.present} of ${c.held}` : 'No sessions yet')), c.held ? el('span.meter', el('i.' + tone(c), { style: `width:${100 * c.present / c.held}%` })) : '', perfect(c) || brief(c) ? el('span.mut.say', tell(c)) : ''))] : [NT.nothing('people', 'No classes yet', `Your professor adds you with your roll number, ${me.roll}.`, el('button.btn.soft', { onclick: demo }, 'Show demo'))])];
     if (!known || asking) return load('Attendance', fetchClasses, draw);
     const mine = turn, was = JSON.stringify(known); main.replaceChildren(self(), el('h1', 'Attendance'), ...draw(known), NT.tell()); if (just) reward(known); if (Date.now() - knownAt < 5000) return;
     fetchClasses().then(l => { if (mine === turn && JSON.stringify(l) !== was) main.replaceChildren(self(), el('h1', 'Attendance'), ...draw(l), NT.tell()); }, x => { if (mine !== turn) return; if (x.status === 401) location.replace('/'); else NT.toast(x.message); });
@@ -270,7 +294,7 @@
   const keep = u => { me = u; NT.saved('nt-me', JSON.stringify(u)); };
   try { me = JSON.parse(NT.saved('nt-me')); } catch {}
   const start = location.hash === '#attendance' ? 'classes' : 'scan'; if (start !== 'scan') { history.replaceState(null, '', location.pathname); try { just = JSON.parse(sessionStorage.getItem('nt-just')); } catch {} } try { sessionStorage.removeItem('nt-just'); } catch {}
-  if (me?.role === 'student') open(start);
+  if (me?.role === 'student') { open(start); if (start === 'scan') follow(); }
   api('/me').then(({ user }) => { if (user?.role !== 'student' || user.kind !== 'full') { stop(); NT.saved('nt-me', null); return location.replace('/'); } const first = !me; keep(user); if (first) open(start); }, x => { if (!me) main.replaceChildren(el('h1', "Can't connect"), el('p.mut', x.message), el('button.btn', { style: 'margin-top:1rem', onclick: () => location.reload() }, 'Try again')); });
   navigator.serviceWorker?.register('/sw.js').catch(() => {});
 })();

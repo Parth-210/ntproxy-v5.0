@@ -7,7 +7,7 @@ const { ahead } = require('../lib/qr');
 const { addMinutes, addWhenLeft, minAttendance: min } = require('../lib/config');
 const { reset } = require('../lib/passkeys'), note = require('../lib/note');
 const { blend } = require('../lib/batch');
-const S = require('../lib/sessions'), { counted } = S;
+const S = require('../lib/sessions'), { counted } = S, asks = require('../lib/asks');
 const { dayTime, date } = require('../lib/time');
 const r = require('express').Router();
 const prof = need('professor', 'admin'), screen = need('professor', 'admin', 'projector');
@@ -65,7 +65,7 @@ r.get('/overview', need('professor'), h(async req => {
     one('SELECT count(*)::int AS archived FROM classrooms WHERE professor_id = $1 AND archived_at IS NOT NULL', me)
   ]);
   const low = people.filter(p => 100 * p.present < min * p.held), add = (l, k) => l.reduce((n, p) => n + p[k], 0);
-  return { min, archived, students: new Set(people.map(p => p.roll)).size, low: new Set(low.map(p => p.roll)).size, sessions,
+  return { min, archived, asks: await asks.waiting(mine, me), students: new Set(people.map(p => p.roll)).size, low: new Set(low.map(p => p.roll)).size, sessions,
     classes: rooms.map(c => { const l = people.filter(p => p.classroom === c.id); return { ...c, batch: blend(mix.filter(g => g.classroom === c.id)), students: l.length, held: add(l, 'held'), present: add(l, 'present'), low: low.filter(p => p.classroom === c.id).length, recent: recent.filter(s => s.classroom === c.id).map(({ classroom, ...s }) => s) }; }),
     lowest: low.sort((a, b) => a.present / a.held - b.present / b.held || b.held - a.held).slice(0, 4) };
 }));
@@ -232,7 +232,7 @@ r.post('/sessions/:id/counts', prof, h(async req => {
 // whole picture, so a missed reply can never leave the count wrong.
 r.get('/sessions/:id/live', screen, h(async req => {
   const s = await S.open(req.user, uuid(req.params.id)), now = Date.now(), open = !s.ended_at && now < +s.qr_closes_at;
-  return { now, ended: !!s.ended_at, name: s.name, class: s.class_name, marks: await marksOf(s.id), size: (await one('SELECT count(*)::int AS n FROM attendance WHERE session_id = $1', [s.id])).n,
+  return { now, ended: !!s.ended_at, name: s.name, class: s.class_name, marks: await marksOf(s.id), size: (await one('SELECT count(*)::int AS n FROM attendance WHERE session_id = $1', [s.id])).n, asks: (await asks.waiting('s.id = $1', [s.id])).map(k => ({ id: k.id, roll: k.roll, name: k.name, why: k.why, unlisted: k.unlisted })),
     closes_in: open ? s.qr_closes_at - now : 0, codes: open ? ahead(s.id, now, Number(req.query.from) || 0) : [] };
 }));
 r.post('/sessions/:id/marks', screen, h(async req => {
@@ -244,6 +244,23 @@ r.post('/sessions/:id/marks', screen, h(async req => {
   const found = new Set(saved.map(m => m.roll));
   return { marks: await marksOf(s.id), missing: marks.filter(m => !found.has(m.roll)).map(m => m.roll) };
 }));
+/* Requests from students who could not scan */
+r.get('/requests', prof, h(async req => { const s = req.query.session && await S.open(req.user, uuid(req.query.session)); return s ? asks.waiting('s.id = $1', [s.id]) : req.user.role === 'admin' ? asks.waiting() : asks.waiting('c.professor_id = $1', [req.user.id]); }));
+// Approved, it is an ordinary mark by whoever approved it. Someone missing from the class list joins it first.
+r.post('/requests/:id', screen, h(req => tx(async run => {
+  const yes = req.body.approve === true, none = () => fail(404, 'Not found.'), reason = because(req);
+  const [k] = await run('SELECT k.session_id, k.refused_at, t.roll, t.name FROM mark_requests k JOIN students t ON t.id = k.student_id WHERE k.id = $1 FOR UPDATE OF k', [id(req.params.id)]); if (!k) none();
+  const s = await S.open(req.user, k.session_id), [a] = await run('SELECT source FROM attendance WHERE session_id = $1 AND roll = $2', [s.id, k.roll]);
+  if (k.refused_at || a?.source) fail(409, 'This request was already answered.', 'answered');
+  if (yes && !a) {
+    if ((await run('SELECT count(*)::int AS n FROM roster WHERE classroom_id = $1', [s.classroom_id]))[0].n >= MAX) fail(400, `A classroom can hold up to ${MAX} students.`);
+    await join(run, s.classroom_id, [k]); await run('INSERT INTO attendance (session_id, roll, name) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [s.id, k.roll, k.name]);
+    await told(run, req, { id: s.classroom_id, name: s.class_name, professor: s.professor }, 'Added to class', k.roll);
+  }
+  if (!yes) await run('UPDATE mark_requests SET refused_at = now() WHERE id = $1', [id(req.params.id)]);
+  if (yes || a) await S.saveMarks(s.id, [{ id: randomUUID(), roll: k.roll, present: yes }], { source: req.user.role, id: req.user.id, projector: req.user.kind === 'projector', reason }, run);
+  return { ok: true };
+})));
 // Everyone nobody has marked yet, in one go. It asks for the projector password again, because the computer is open to the
 // whole class. Whoever is already present or absent stays as they are.
 const guesses = limiter(8, 10 * 60e3);

@@ -182,6 +182,18 @@ CREATE TABLE reset_requests (
 );
 CREATE UNIQUE INDEX one_pending_reset ON reset_requests(student_id) WHERE status = 'pending';
 
+-- Students who sit in class but can't scan. scanned: they did read this session's QR, but could not sign in or are not on the list.
+CREATE TABLE mark_requests (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  student_id BIGINT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  session_id UUID NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  why TEXT NOT NULL CHECK (why IN ('camera','scan','passkey','list')),
+  scanned BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  refused_at TIMESTAMPTZ,
+  UNIQUE (session_id, student_id)
+);
+
 -- What admins did to people, classes and sessions. Rows are only ever added.
 CREATE TABLE admin_log (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

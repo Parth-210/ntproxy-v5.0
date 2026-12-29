@@ -8,27 +8,29 @@ const Guide = (() => {
   const pc = (...t) => el('p.g-pc', pic('screen'), el('span', ...t));
 
   // How a class goes. It is told before the first session, or when How it works is pressed: on Home, or in the new class once it has students.
-  const day = need => ({ id: 'day', need, h: 'Taking attendance in class', body: () => [el('ol.g-list', step(`Open ${host}/projector`, 'On the classroom PC, in any browser.'), step('Type your projector password', 'Then choose your class. The QR opens.'), step('Students scan the QR', 'Press End session when everyone is done.')), el('p', 'You see who came right here, on this phone.')] });
+  const day = need => ({ id: 'day', need, h: 'Taking attendance in class', body: () => [el('ol.g-list', step(`Open ${host}/projector`, 'On the classroom PC'), step('Type your projector password', 'Then choose your class'), step('Students scan the QR', 'You see it here too'))] });
+  // Shown the first time a request is on the page, with the real one under the pointer.
+  const asks = { id: 'asks', alone: true, at: '.asks', h: "Someone couldn't scan", body: () => [el('p', 'Were they in class? Then tap Mark present.')] };
   // at: what it points at, and without that on the page it waits. tap: what can be pressed right there. alone: not part of a row.
   const STEPS = {
     home: [
-      { id: 'where', h: 'What to use where', body: () => [el('ul.g-list', line('screen', 'Classroom PC', 'Shows the QR in class. Students scan it with their phones.'), line('phone', 'This phone', 'Set things up, see who came, and correct attendance.'), line('laptop', 'Your laptop', `The same dashboard, but bigger. Open ${host} and log in with the same email.`))] },
+      { id: 'where', h: 'What to use where', body: () => [el('ul.g-list', line('screen', 'Classroom PC', 'Shows the QR to the class'), line('phone', 'This phone', 'See and correct attendance'), line('laptop', 'Your laptop', 'The same, just bigger'))] },
       { id: 'password', at: '#pw', tap: '#pw .btn', h: () => (find('#pw .btn') ? 'Set your projector password' : 'Your projector password'),
-        body: () => [el('p', find('#pw .btn') ? 'Tap Set password and choose one you will remember. You only do this once.' : 'It stays here, so you can look it up on this phone at any time.'), pc('In class, you type it on the classroom PC to start attendance. You never need your email there.')] },
+        body: () => [el('p', find('#pw .btn') ? 'You type it in class to start attendance.' : 'You type it in class. Forgot it? It is always here.')] },
       { id: 'class', at: '.sechead .pillbtn,.empty .btn', tap: '.sechead .pillbtn,.empty .btn', h: 'Make a class for each subject',
-        body: () => [el('p', 'Tap New class, type the subject name, then choose its class list, an Excel or CSV file.'), pc('Is the class list on your laptop? Make the class there. It shows up on this phone by itself.')] },
+        body: () => [el('p', 'Tap New class, then choose the student sheet.'), pc('Sheet on your laptop? Make the class there.')] },
       day(() => seen().includes('new') || !find('#main section')),
-      { id: 'report', at: '[data-report]', h: 'Something not working?', body: () => [el('p', 'Tap Report a problem and write what went wrong. You can add a screenshot too.')] }],
+      { id: 'report', at: '[data-report]', h: 'Something not working?', body: () => [el('p', 'Tap it and write what went wrong.')] }, asks],
     class: [
       { id: 'students', at: '.how li:not(.done-step):first-child .link', tap: '.how li:not(.done-step):first-child .link', h: 'Add your students',
-        body: () => [el('p', 'Tap Add students and choose the class list, an Excel or CSV file. If it came by mail or WhatsApp, save it on this phone first.'), pc('On a laptop, open this class and add the same file there.')] },
+        body: () => [el('p', 'Choose the student sheet, Excel or CSV.'), pc('Sheet on your laptop? Add it there.')] },
       day(() => find('.tools button.sky') && !find('.tools a[download]')),
       { id: 'start', at: '.tools button.sky', h: 'Start session is for a few students',
-        body: () => [el('p', 'It opens the QR on this phone, which is too small for a whole class to scan.'), pc('For the whole class, always use the classroom PC.')] },
-      { id: 'people', at: '.bar [data-v=students]', h: 'Your students are here', body: () => [el('p', 'See how often each one comes, and who is below 75%. Did someone get a new phone? Open their name and tap Revoke, and they can log in again.')] },
-      { id: 'sheet', alone: true, at: '.tools a[download]', h: 'Download the full sheet', body: () => [el('p', 'Every student and every session in one file. It opens in Excel and Google Sheets.')] }],
+        body: () => [pc('For the whole class, use the classroom PC.')] },
+      { id: 'people', at: '.bar [data-v=students]', h: 'Your students are here', body: () => [el('p', 'See who is below 75%. New phone? Open the name and tap Revoke.')] },
+      { id: 'sheet', alone: true, at: '.tools a[download]', h: 'Download the full sheet', body: () => [el('p', 'Every student, every session, in one file.')] }],
     lecture: [
-      { id: 'marks', at: '.pa', h: 'Correct anyone here', body: () => [el('p', 'Tap P for present or A for absent. It saves by itself, and the student sees it too.')] }]
+      { id: 'marks', at: '.pa', h: 'Correct anyone here', body: () => [el('p', 'Tap P or A. It saves by itself.')] }, asks]
   };
 
   const KEY = 'nt-hints', seen = () => (NT.saved(KEY) || '').split(' '), did = id => { if (!seen().includes(id)) NT.saved(KEY, [...seen(), id].join(' ').trim()); };
