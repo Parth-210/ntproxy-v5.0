@@ -22,9 +22,11 @@ test('files are packed, checked by content, and kept as long as they may be', as
   assert.match((await get('/')).body.toString(), /<title>/); assert.equal((await get('/index.html')).h['content-type'], 'text/html; charset=utf-8'); assert.equal((await get('/nothing-here')).status, 404); assert.equal((await get('/../package.json')).status, 404);
   assert.match((await get('/fonts/inter.woff2')).h['cache-control'], /immutable/); assert.match((await get('/img/iiit-surat.webp')).h['cache-control'], /86400/); assert.equal((await get('/sw.js')).h['cache-control'], 'no-cache');
   assert.equal((await get('/student', { 'user-agent': 'Windows NT 10.0' })).h['cache-control'], 'no-store', 'a computer still gets the phone page');
-  // Search engines find the login page, and nothing behind it.
-  assert.equal((await get('/')).h['x-robots-tag'], undefined); for (const p of ['/admin', '/admin.html', '/professor', '/projector', '/student', '/s', '/practice', '/demo/student']) assert.match((await get(p)).h['x-robots-tag'], /noindex/, p);
-  assert.match((await get('/robots.txt')).body.toString(), /Sitemap: https:\/\/ntproxy\.in\/sitemap\.xml/); assert.match((await get('/sitemap.xml')).body.toString(), /<loc>https:\/\/ntproxy\.in\/<\/loc>/);
+  // Search engines find the login page and the projector's, and nothing behind them.
+  assert.equal((await get('/')).h['x-robots-tag'], undefined); for (const p of ['/admin', '/admin.html', '/professor', '/student', '/s', '/practice', '/demo/student', '/demo/projector']) assert.match((await get(p)).h['x-robots-tag'], /noindex/, p);
+  assert.match((await get('/robots.txt')).body.toString(), /Sitemap: https:\/\/ntproxy\.in\/sitemap\.xml/); const map = (await get('/sitemap.xml')).body.toString(); for (const p of ['/', '/projector']) assert.ok(map.includes(`<loc>https://ntproxy.in${p}</loc>`), p);
+  const door = await get('/projector'), html = door.body.toString(); assert.equal(door.h['x-robots-tag'], undefined); assert.match(html, /<title>NTProxy Projector<\/title><meta name="description" content="Projector login /); assert.match(html, /<link rel="canonical" href="https:\/\/ntproxy\.in\/projector">/);
+  for (const p of ['/practice', '/demo/projector']) assert.doesNotMatch((await get(p)).body.toString(), /canonical/, p); // the same page as an example must never stand in for the real one
   // Google shows no SVG icon in its results, so the login page names a PNG, and /favicon.ico is there for whoever asks for that.
   assert.match((await get('/')).body.toString(), /<link rel="icon" type="image\/png" sizes="96x96" href="\/img\/icon-96\.png">/); for (const f of ['/img/icon-96.png', '/favicon.ico']) assert.equal((await get(f)).status, 200, f);
   const head = await get('/js/common.js', { 'accept-encoding': 'br' }, 'HEAD'); assert.equal(head.body.length, 0); assert.ok(Number(head.h['content-length']) > 1000);

@@ -34,8 +34,8 @@ function build({ packed = !dev } = {}) {
   api.use(require('./routes/classes'));
   api.use((req, res) => res.status(404).json({ error: 'Not found.' }));
   app.use('/api', api);
-  // Search engines should show the login page and nothing behind it.
-  app.use((req, res, next) => { if (/^\/(s|student|phone|professor|projector|admin|practice|demo)\b/i.test(req.path)) res.set('X-Robots-Tag', 'noindex'); next(); });
+  // Search engines should show the login page and the projector's, and nothing behind them.
+  app.use((req, res, next) => { if (/^\/(s|student|phone|professor|admin|practice|demo)\b/i.test(req.path)) res.set('X-Robots-Tag', 'noindex'); next(); });
   // The QR's link is in capitals, and file names on the server are not.
   app.use((req, res, next) => { if (req.path === '/S') req.url = '/s' + req.url.slice(2); next(); });
   // On a computer, the student pages only say to open them on a phone.
@@ -44,7 +44,7 @@ function build({ packed = !dev } = {}) {
   // It is the only page that may be shown inside another, and only inside our own.
   const pub = path.join(__dirname, 'public'), small = packed && files(pub); if (small) app.ready = small.ready;
   let drill; app.get('/practice', (req, res) => {
-    drill ||= (small ? small.page('/projector.html') : fs.readFileSync(path.join(pub, 'projector.html'), 'utf8')).replace('<script src="/js/common.js', '<script src="/js/example.js"></script><script src="/js/practice.js"></script>$&');
+    drill ||= (small ? small.page('/projector.html') : fs.readFileSync(path.join(pub, 'projector.html'), 'utf8')).replace(/<link rel="canonical"[^>]*>/, '').replace('<script src="/js/common.js', '<script src="/js/example.js"></script><script src="/js/practice.js"></script>$&');
     res.set({ 'Cache-Control': 'no-cache', 'X-Frame-Options': 'SAMEORIGIN', 'Content-Security-Policy': res.get('Content-Security-Policy').replace("frame-ancestors 'none'", "frame-ancestors 'self'") }).type('html').send(drill);
   });
   // Examples of every page with made-up people, opened by typing student, prof or admin on the login page.

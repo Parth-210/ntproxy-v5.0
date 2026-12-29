@@ -62,7 +62,7 @@ const Tour = (() => {
   }
 
   function password() {
-    const sec = el('span'), box = el('div.win.box1', el('small', 'Projector password'), el('div.sec.caret', sec), el('p', 'Remember it!')), dots = el('span'), cont = el('span.pill', 'Continue'), login = el('div.in', img(), el('h4', 'Projector login'), el('div.pf', dots), cont);
+    const sec = el('span'), box = el('div.win.box1', el('small', 'Projector password'), el('div.sec.caret', sec), el('p', 'Remember it!')), dots = el('span'), cont = el('span.pill', 'Continue'), login = el('div.in', el('img', { src: '/img/projector.svg', alt: '' }), el('h4', 'NTProxy Projector'), el('div.pf', dots), cont);
     const cv = el('canvas'), num = el('strong'), qr = el('div.in.qrin', cv, el('div', num, el('span', `of ${PEOPLE.length} present`))), pc = el('div.win.pcw', login, qr), fly = el('div.fly', PASS);
     const p = picture(() => { sec.textContent = dots.textContent = login.style.cssText = ''; gone(qr, fly); num.textContent = '0'; paint(cv, QRS[0]); }, async m => {
       m.free(m.come(pc, 1000, { x: 30, y: 0 })); await m.come(box, 1000, { x: -30, y: 0 }); await m.wait(300); await m.write(sec, PASS, 85); await m.wait(700);

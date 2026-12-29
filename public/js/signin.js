@@ -63,7 +63,7 @@
   // This phone or this account already has a passkey, so there is no email step.
   function returning(to, asked) {
     if (!Passkey.works()) return put(Help.browser());
-    const e = err(), b = el('button.btn.wide', { svg: 'finger' }, 'Use passkey'); other = link('Use email instead', () => email());
+    const e = err(), b = el('button.btn.wide', { svg: 'finger' }, 'Use passkey'), other = link('Use email instead', () => email());
     b.onclick = async () => { const x = await run(b, e, () => usePasskey(to)); stuck(x); if (x?.cancelled) { other.className = 'btn soft wide'; other.textContent = 'Set up this phone'; } }; Passkey.prepareUse();
     put(logo(96), el('h1', to ? 'Use passkey' : held ? 'One more step' : 'NTProxy'), !to && !held && trust(), el('p.sub', asked ? 'Your reset request is waiting for approval. Your professor can also do it for you in class.' : to ? 'This account already has a passkey. Use the phone you set it up on.' : held ? `Your scan for ${held} is saved. Confirm that it's you.` : 'Sign in with your fingerprint, face or screen lock.'), b, e,
       to ? el('div.pair', link('Change email', () => email(to)), link('Lost or changed phone?', () => lost(to))) : other);
@@ -85,7 +85,7 @@
     put(logo(88), el('h1', Install.title), el('p.sub', Install.why), Install.ios && Install.steps(), b, !Install.ios && link('Not now', later));
   }
 
-  // A computer that has been used as a projector opens the projector login. /#login still opens this one.
+  // A computer that has opened the projector login once goes there from now on. /#login still opens this one, and logging in here ends it.
   const start = () => { if (!navigator.cookieEnabled) return put(Help.cookies()); if (!phone && saved('nt-projector') && location.hash !== '#login') return location.replace('/projector'); const c = sent(); if (c) code(c); else if (phone && Passkey.works() && (saved('nt-pk') || navigator.standalone)) returning(); else email(); };
   api('/me').then(({ user, scan }) => { held = scan || null; if (!user) start(); else if (user.kind === 'full') location.replace(HOME[user.role]); else user.next === 'register' ? setup() : returning(user.email, user.asked); }, start);
 })();

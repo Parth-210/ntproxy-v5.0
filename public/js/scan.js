@@ -4,7 +4,11 @@
   history.replaceState(null, '', '/s'); // a copied or reopened page can't scan again
   const home = () => el('a.btn.wide', { href: '/student#attendance' }, 'My attendance'), again = () => el('a.btn.wide', { href: '/student' }, 'Scan again');
   const show = r => { const mine = ['present', 'already'].includes(r.result) && api('/my/classes'); Result(main, r, ['old', 'late'].includes(r.result) ? again() : home(), mine); if (r.result !== 'present') return;
-    try { sessionStorage.setItem('nt-just', JSON.stringify(r.room)); } catch {} Result.onward(main.querySelector('.btn.wide'), main, mine, () => location.replace('/student#attendance')); }; // Attendance plays the reward
+    try { sessionStorage.setItem('nt-just', JSON.stringify(r.room)); } catch {} // Attendance plays the reward
+    // The invitation to install comes in between. It is fetched only now, when the scan has long been counted.
+    const got = new Promise(ok => { document.head.append(el('script', { src: '/js/install.js', onload: ok, onerror: ok })); }).then(() => typeof Install !== 'undefined' && (Install.ready(), true)), b = main.querySelector('.btn.wide');
+    let gone = false; const on = () => location.replace('/student#attendance'), go = async () => { if (gone) return; gone = true; (await got) ? Install.big(on, true) : on(); };
+    b.onclick = e => { e.preventDefault(); go(); }; Result.onward(b, main, mine, go); };
   const say = (icon, h, p, ...x) => main.replaceChildren(el('span.badge', { svg: icon }), el('h1', h), el('p.sub', p), ...x);
   async function send() {
     if (!code) { let r; try { r = JSON.parse(sessionStorage.getItem('nt-scan')); sessionStorage.removeItem('nt-scan'); } catch {} return r ? show(r) : location.replace('/student'); }

@@ -12,11 +12,18 @@ test('students and professors never read the word admin', () => {
   for (const f of files) assert.doesNotMatch(fs.readFileSync(path.join(dir, f), 'utf8'), /(?<![/'"\w.])admins?\b(?!['":(])|['"`]Admin/, f);
   for (const f of ['routes/auth.js', 'routes/classes.js', 'routes/scan.js', 'lib/code-email.js', 'lib/csv.js']) for (const [, a, b] of fs.readFileSync(path.join(__dirname, '..', f), 'utf8').matchAll(/fail\(\d+, (?:"([^"]+)"|'([^']+)')/g)) assert.doesNotMatch(a || b, /admin/i, f);
 });
-// The classroom computer's app must open on the projector password, and stay apart from the student app.
+// The big invitation to install comes after the scan is counted, so nothing of it may load before.
+test('the install screen never slows a scan down', () => {
+  const read = f => fs.readFileSync(path.join(__dirname, '../public', f), 'utf8'), scan = read('js/scan.js');
+  assert.doesNotMatch(read('s.html'), /install|getapp|manifest/); assert.doesNotMatch(read('student.html') + read('index.html'), /getapp/);
+  assert.ok(scan.indexOf('/js/install.js') > scan.indexOf("r.result !== 'present'") && scan.includes("r.result !== 'present'")); assert.match(read('js/student.js'), /r\.result === 'present' \? Install\.big\(on\) : on\(\)/);
+});
+// The classroom computer's app must open on the projector password, and stay apart from the student app, also by its icon.
 test('the projector app opens on the password page', () => {
   const dir = path.join(__dirname, '../public'), m = f => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')), pc = m('projector.json'), phone = m('manifest.json');
   assert.deepEqual([pc.id, pc.start_url, pc.scope, pc.display], ['/projector', '/projector', '/projector', 'standalone']); assert.equal(phone.start_url, '/student'); assert.notEqual(pc.name, phone.name);
-  for (const x of [...pc.icons, ...phone.icons]) assert.ok(fs.existsSync(path.join(dir, x.src)), x.src);
+  for (const x of [...pc.icons, ...phone.icons]) assert.ok(fs.existsSync(path.join(dir, x.src)), x.src); for (const x of pc.icons) assert.match(x.src, /projector/);
+  assert.match(fs.readFileSync(path.join(dir, 'projector.html'), 'utf8'), /<link rel="icon" href="\/img\/projector\.svg">/);
 });
 // On the home screen it must not be mistaken for the student app.
 test('the admin page has its own name and icon', () => {

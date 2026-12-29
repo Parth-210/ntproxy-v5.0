@@ -17,14 +17,14 @@
   const hide = (i, on) => { if (CSS.supports('-webkit-text-security', 'disc')) i.classList.toggle('dots', on); else i.type = on ? 'password' : 'text'; };
   const peek = on => { hide($('#code'), !on); $('#peek').setAttribute('aria-label', on ? 'Hide password' : 'Show password'); $('#peek').classList.toggle('on', on); };
   function code(msg) { stop(); full(false); document.title = 'NTProxy Projector'; show('p-code'); desk(); $('#rooms').replaceChildren(); // nothing of the last person stays
-    $('#code').value = ''; peek(false); $('#code-err').textContent = msg || ''; $('#code').focus(); }
+    $('#code').value = ''; peek(false); $('#code-err').textContent = msg || ''; aim(); }
   $('#code-form').onsubmit = async e => {
     e.preventDefault(); const free = NT.spin($('#code-form .wide'));
     try { await leaving; await api('/projector', { body: { password: $('#code').value } }); await choose(); }
     catch (x) { if (x.code === 'wait') return mail('', x.message); $('#code-err').textContent = x.message; $('#code').select(); } finally { free(); }
   };
   /* Or a code by email. It opens only this screen, the same as the password. */
-  const mailbox = (...x) => { $('#p-mail main').replaceChildren(el('img.logo', { src: '/img/logo.svg', alt: '' }), ...x.flat()); show('p-mail'); $('#p-mail input').focus(); };
+  const mailbox = (...x) => { $('#p-mail main').replaceChildren(el('img.logo', { src: '/img/projector.svg', alt: '' }), ...x.flat()); show('p-mail'); $('#p-mail input').focus(); };
   function mail(value = '', msg = '') {
     const err = el('p.err', { role: 'alert', style: 'margin-top:.8rem' }, msg), box = el('input.field', { type: 'email', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'name@iiitsurat.ac.in', 'aria-label': 'College email', style: 'margin-top:1.75rem' }), b = el('button.btn.wide', 'Send code'); box.value = value;
     const send = async (email, again) => ({ ...await api('/code', { body: { email, again }, timeout: 30000 }), at: Date.now() });
@@ -35,25 +35,37 @@
   }
   $('#by-mail').onclick = () => mail();
   /* On a classroom computer this page can be an app of its own, with an icon on the desktop and the taskbar. It opens here, on
-     the password. The browser asks by itself only after a while, so until then the button says where its own menu has it. */
-  const HERE = 'nt-projector-app', PINNED = 'nt-projector-pinned', app = matchMedia('(display-mode: standalone)'), edge = /Edg\//.test(navigator.userAgent);
+     the password. On a new computer that is step 1, beside the password, until it is installed or put off. */
+  const HERE = 'nt-projector-app', LATER = 'nt-projector-later', PINNED = 'nt-projector-pinned', app = matchMedia('(display-mode: standalone)'), edge = /Edg\//.test(navigator.userAgent);
   const pc = !own && location.pathname === '/projector' && !/android|iphone|ipad|ipod/i.test(navigator.userAgent); let offer = null;
+  // Opened once, this computer is a projector: NTProxy opens here from now on, until someone logs in on the normal page. Never who used it.
+  if (pc) saved('nt-projector', '1');
+  const aim = () => ($('.first #get .btn') || $('#code')).focus();
   function desk() {
     if (!pc) return; if (app.matches) saved(HERE, '1'); document.body.classList.toggle('in-app', app.matches);
-    $('#install').hidden = app.matches || !('onbeforeinstallprompt' in window) || saved(HERE) === '1'; $('#pin').hidden = !app.matches || saved(PINNED) === '1';
+    const can = !app.matches && saved(HERE) !== '1' && ('install' in navigator || 'onbeforeinstallprompt' in window), first = can && saved(LATER) !== '1';
+    $('#p-code').classList.toggle('first', first); $('#get').hidden = !first; $('#install').hidden = !can || first; $('#pin').hidden = !app.matches || saved(PINNED) === '1';
+  }
+  async function install() {
+    const menu = edge ? ['Press the three dots at the top right of Edge.', 'Choose More tools, then Apps.', 'Press Install NTProxy Projector, then Install.'] : ['Press the three dots at the top right of the browser.', 'Choose Cast, save and share.', 'Press Install page as app, then Install.'];
+    const show = () => NT.ask('Install the app', el('ol.steps', menu.map(t => el('li', el('span', t)))), [{ text: 'Got it' }]), o = offer, at = performance.now(), b = $('#get .btn'); offer = null; b.textContent = 'Now press Install at the top';
+    if (o) try { await o.prompt(); await o.userChoice; } catch {}
+    // Newer browsers ask at once. A no that comes faster than a hand is the browser's own, so then its menu is explained, as in older ones.
+    else if (navigator.install) try { await navigator.install(); saved(HERE, '1'); } catch (x) { if (x.name !== 'AbortError' || performance.now() - at < 300) await show(); }
+    else await show();
+    b.textContent = 'Install'; desk(); if (!$('#p-code').hidden) aim();
   }
   if (pc) {
     document.head.append(el('link', { rel: 'manifest', href: '/projector.json' }));
-    $('#install').append(el('i', { svg: 'down' }), 'Install app');
-    $('#pin').append(el('i', { svg: 'screen' }), el('p', el('b', 'Keep it one click away'), 'Right-click the NTProxy icon on the taskbar, then choose Pin to taskbar.'), el('button.btn.soft', { type: 'button', onclick: () => { saved(PINNED, '1'); desk(); $('#code').focus(); } }, 'Done'));
+    $('#install').append(el('i', { svg: 'down' }), 'Install app'); $('#install').onclick = install;
+    $('#enter').before(el('div', { id: 'get', hidden: true }, el('h2', el('i', '1'), 'Install it on this computer'), el('p', 'Next time, just click its icon.'), el('div.dock', { 'aria-hidden': 'true' }, el('i'), el('i'), el('img', { src: '/img/projector.svg', alt: '' }), el('i'), el('i')),
+      el('button.btn.wide', { type: 'button', onclick: install }, 'Install'), el('button.link', { type: 'button', onclick: () => { saved(LATER, '1'); desk(); aim(); } }, 'Not now')));
+    $('#pin').append(el('i', { svg: 'screen' }), el('p', el('b', 'Keep it one click away'), 'Right-click the NTProxy Projector icon on the taskbar, then choose Pin to taskbar.'), el('button.btn.soft', { type: 'button', onclick: () => { saved(PINNED, '1'); desk(); $('#code').focus(); } }, 'Done'));
     // It is offered again only after the app was removed, so then the button comes back too.
     addEventListener('beforeinstallprompt', e => { e.preventDefault(); offer = e; saved(HERE, null); desk(); });
     addEventListener('appinstalled', () => { offer = null; saved(HERE, '1'); desk(); }); app.addEventListener('change', desk);
-    $('#install').onclick = async () => {
-      const menu = edge ? ['Press the three dots at the top right of Edge.', 'Choose More tools, then Apps.', 'Press Install NTProxy Projector, then Install.'] : ['Press the three dots at the top right of the browser.', 'Choose Cast, save and share.', 'Press Install page as app, then Install.'];
-      if (!offer) await NT.ask('Install the app', el('ol.steps', menu.map(t => el('li', el('span', t)))), [{ text: 'Got it' }]);
-      const o = offer; offer = null; if (o) try { await o.prompt(); await o.userChoice; } catch {} desk(); if (!$('#p-code').hidden) $('#code').focus();
-    };
+    // A password typed straight away lands in its box, though Install is chosen first.
+    document.addEventListener('keydown', e => { if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey && !$('#p-code').hidden && !document.querySelector('dialog[open]')) $('#code').focus(); });
   }
   $('#peek').innerHTML = icon('eye'); $('#peek').onclick = () => { peek(!$('#peek').classList.contains('on')); $('#code').focus(); };
   $('#code').oninput = () => { $('#code-err').textContent = ''; };
@@ -63,7 +75,6 @@
     stop();
     const [{ user }, rooms] = await Promise.all([api('/me'), api('/classrooms')]);
     if (!user) return code();
-    saved('nt-projector', '1'); // only that this computer is a projector, never who used it
     inside('1'); $('#who').textContent = user.name; starting = false; used = told = Date.now(); show('p-choose'); offered(rooms); shownAt = performance.now();
   }
   let listed; function offered(rooms) {
