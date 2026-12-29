@@ -253,15 +253,16 @@
     try { await api('/requests/' + k.id, { body: { approve: present } }); if (!l.dead) toast(`${k.name}: ${present ? 'Added to the class and marked present' : 'Request rejected'}`); }
     catch (x) { if (l.dead || x.code === 'answered') return; k.done = null; toast(x.message); draw(); }
   }
+  // Chosen like anyone in the list below, and answered with the same two keys. The name shows only while there is room.
   const request = k => {
-    const [a, n] = end(k.roll), b = (p, t) => el('button.' + t.toLowerCase(), { type: 'button', 'aria-label': `Mark ${k.name} ${p ? 'present' : 'absent'}`, onclick: () => { decide(L, k.roll, p); T.focus(); } }, t);
-    return el('div.ask', { onclick: e => { if (e.target.closest('button') || L.m.text || L.m.popup) return; calling = place = k.roll; draw(); T.focus(); } }, el('div', el('b.num', a, el('strong', n)), el('em', WHY[k.unlisted ? 'list' : k.why]), el('span', k.name), k.unlisted ? el('em.new', 'Not listed') : ''), el('span.pa', b(true, 'P'), b(false, 'A')));
+    const [a, n] = end(k.roll), why = WHY[k.unlisted ? 'list' : k.why];
+    return el('button.ask', { type: 'button', title: why, 'aria-label': `${k.name}, ${k.roll}, ${why}`, onclick: () => { if (!L.m.text && !L.m.popup) { calling = place = k.roll; draw(); } T.focus(); } }, el('b.num', a, el('strong', n)), el('span', k.name));
   };
   // Whatever has to make room, or closes up again, slides there.
-  const glide = (list, change) => { const was = list.map(e => e.offsetTop); change(); if (!calm.matches) list.forEach((e, i) => { const d = was[i] - e.offsetTop; if (d && e.offsetParent) e.animate([{ transform: `translateY(${d}px)` }, {}], { duration: 300, easing: SLIDE }); }); };
+  const glide = (list, change) => { const was = list.map(e => [e.offsetLeft, e.offsetTop]); change(); if (!calm.matches) list.forEach((e, i) => { const x = was[i][0] - e.offsetLeft, y = was[i][1] - e.offsetTop; if ((x || y) && e.offsetParent) e.animate([{ transform: `translate(${x}px,${y}px)` }, {}], { duration: 300, easing: SLIDE }); }); };
   function requests(l) {
     const q = l.askers, into = queue.lastChild; if (fedAsks !== l) { fedAsks = l; asks.clear(); into.replaceChildren(); queue.hidden = true; }
-    const fresh = q.filter(k => !asks.has(k.roll)), gone = [...asks].filter(([r]) => !q.some(k => k.roll === r)), size = () => { const n = into.children.length; queue.className = n > 3 ? 'tight long' : n > 2 ? 'tight' : ''; queue.hidden = !n; };
+    const fresh = q.filter(k => !asks.has(k.roll)), gone = [...asks].filter(([r]) => !q.some(k => k.roll === r)), size = () => { const n = into.children.length; queue.className = n < 3 ? 'names' : ''; queue.hidden = !n; };
     if (q.length) put(queue.querySelector('b'), 'textContent', `${q.length} couldn't scan`);
     if (fresh.length) {
       const from = fresh.map(k => cells.get(k.roll)?.getBoundingClientRect());
@@ -296,8 +297,8 @@
         if (high <= H + 1) break;
       }
       all.forEach((g, i) => { const rows = g.rows = Math.ceil(many[i] / n) || 1, t = `repeat(${rows},var(--h))/repeat(${n},minmax(0,1fr))`; if (g.lay !== t) g.lastChild.style.gridTemplate = g.lay = t; });
-      // Two requests go down to one line each before the list is cut off.
-      if (high > H + 1 && asks.size > 1 && !queue.classList.contains('tight')) requestAnimationFrame(() => { if (asks.size > 1) queue.classList.add('tight'); });
+      // Two requests give up their names and share one line before the list is cut off.
+      if (high > H + 1 && asks.size > 1 && queue.classList.contains('names')) requestAnimationFrame(() => { if (asks.size > 1) queue.classList.remove('names'); });
       const next = size + (high > H + 1 ? ' long' : ''); if (was !== next) grid.className = next; done = { now, grid: all[0] };
       // Names coming in, or leaving again, fade so the change is easy to follow.
       if (was.includes('names') !== next.includes('names') && !calm.matches) grid.animate([{ opacity: .25 }, {}], { duration: 220, easing: 'ease-out' });
