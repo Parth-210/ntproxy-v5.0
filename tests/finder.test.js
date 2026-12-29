@@ -1,9 +1,9 @@
 // The camera zooms in by itself only when there really is a QR code in view.
 const { test } = require('node:test'), assert = require('node:assert'), QR = require('qrcode'), Finder = require('../public/js/finder');
-const W = 640, H = 1000, link = [{ data: 'HTTPS://NTPROXY.IN/S', mode: 'alphanumeric' }, { data: '#', mode: 'byte' }, { data: 'AZ3Q9'.repeat(7), mode: 'alphanumeric' }];
+const W = 640, H = 1000, link = [{ data: 'https://ntproxy.in/s#', mode: 'byte' }, { data: 'AZ3Q9'.repeat(7), mode: 'alphanumeric' }];
 // A room with a bright screen, drawn four times finer and averaged, so edges are as soft as a camera's.
 function room({ px = 0, x = W / 2, y = H / 2, turn = 0, noise = 10, text = link } = {}) {
-  const out = new Uint8ClampedArray(W * H * 4), q = QR.create(text, { errorCorrectionLevel: 'M' }).modules, n = q.size, c = Math.cos(turn), s = Math.sin(turn); let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647 - .5;
+  const out = new Uint8ClampedArray(W * H * 4), q = QR.create(text, { errorCorrectionLevel: 'L' }).modules, n = q.size, c = Math.cos(turn), s = Math.sin(turn); let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647 - .5;
   for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
     const back = 60 + 40 * j / H; let v = back;
     if (px && Math.hypot(i - x, j - y) < n * px) { v = 0; for (let b = 0; b < 3; b++) for (let a = 0; a < 3; a++) { const u = i + (a - 1) / 3 - x, w = j + (b - 1) / 3 - y, mx = (u * c + w * s) / px + n / 2, my = (w * c - u * s) / px + n / 2, on = mx >= -4 && my >= -4 && mx < n + 4 && my < n + 4; v += (!on ? back : mx >= 0 && my >= 0 && mx < n && my < n && q.data[Math.floor(my) * n + Math.floor(mx)] ? 35 : 235) / 9; } }

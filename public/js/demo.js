@@ -185,7 +185,7 @@
       draw(); const run = setInterval(() => (on ? draw() : clearInterval(run)), 40), s = c.captureStream(25), t = s.getVideoTracks()[0], stop = t.stop.bind(t); t.stop = () => { on = false; stop(); }; ready = Date.now() + 4200; return s;
     }
     own(navigator, 'mediaDevices', { getUserMedia: async () => camera() });
-    own(window, 'BarcodeDetector', class { static async getSupportedFormats() { return ['qr_code']; } async detect() { await new Promise(r => setTimeout(r, 40)); return Date.now() > ready ? [{ rawValue: location.origin.toUpperCase() + '/S#' + code }] : []; } });
+    own(window, 'BarcodeDetector', class { static async getSupportedFormats() { return ['qr_code']; } async detect() { await new Promise(r => setTimeout(r, 40)); return Date.now() > ready ? [{ rawValue: location.origin + '/s#' + code }] : []; } });
   }
 
   // Says what this is, wherever it is not already said around it.

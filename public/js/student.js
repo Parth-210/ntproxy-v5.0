@@ -163,7 +163,7 @@
       if (t === HUNG) wrong += 3; if (wrong > 5) { wrong = 0; read = await reader(true) || read; } if (t === HUNG) continue;
       // A picture that stands still is a camera that stopped. It is started again, but not for ever.
       if (v.requestVideoFrameCallback && performance.now() - moved > 4000 && !document.hidden && thaws < 3) { thaws++; return open('scan'); }
-      const m = t && t.startsWith(location.origin.toUpperCase() + '/S#') && /#([0-9A-Z]{35})$/.exec(t);
+      const m = t && t.toLowerCase().startsWith(location.origin + '/s#') && /#([0-9A-Z]{35})$/.exec(t);
       // Any other QR code stops the scan and shows what is in it. One that was just closed is left alone until it is out of the picture.
       if (t && !m) { if (t !== closed.text || performance.now() - closed.at > 1200) { v.pause(); stop(); return other(t); } closed.at = performance.now(); }
       // The code on the screen changes all the time, so one that comes back is a photo of it.
