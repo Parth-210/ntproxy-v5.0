@@ -118,7 +118,7 @@ r.put('/classrooms/:id/students', prof, h(async req => {
   if (!students.length) fail(400, 'The new list has no students from the college list.');
   return tx(async run => {
     const was = new Set((await run('SELECT roll FROM roster WHERE classroom_id = $1', [c.id])).map(s => s.roll));
-    const keep = new Set(students.map(s => s.roll)), removed = await R.leave(run, c.id, [...was].filter(x => !keep.has(x))), fresh = students.filter(s => !was.has(s.roll));
+    const keep = new Set(students.map(s => s.roll)), removed = await R.remove(run, c.id, [...was].filter(x => !keep.has(x))), fresh = students.filter(s => !was.has(s.roll));
     await join(run, c.id, students); if (req.body.missed !== false) await late(run, c.id, fresh); await R.listed(run, c.id);
     if (fresh.length) await told(run, req, c, 'Added to class', few(fresh.map(s => s.roll))); if (removed.length) await told(run, req, c, 'Removed from class', few(removed));
     return { added: fresh.length, removed: removed.length };
@@ -141,17 +141,17 @@ r.post('/classrooms/:id/leaving', prof, h(async req => {
   const c = await S.classroom(req.user, id(req.params.id)), l = rolls(req.body.rolls).map(s => s.roll);
   return tx(async run => {
     const asked = (await run('SELECT roll FROM roster WHERE classroom_id = $1 AND roll = ANY($2) AND leave_asked IS NOT NULL FOR UPDATE', [c.id, l])).map(s => s.roll); if (!asked.length) fail(409, 'This request was already answered or taken back.', 'answered');
-    if (req.body.leave === true) await R.leave(run, c.id, asked); else await run('UPDATE roster SET leave_asked = NULL, leave_kept = now() WHERE classroom_id = $1 AND roll = ANY($2)', [c.id, asked]);
+    if (req.body.leave === true) await R.remove(run, c.id, asked); else await run('UPDATE roster SET leave_asked = NULL, leave_kept = now() WHERE classroom_id = $1 AND roll = ANY($2)', [c.id, asked]);
     await told(run, req, c, req.body.leave === true ? 'Removed from class' : 'Kept in class', few(asked)); return { done: asked.length };
   });
 }));
 r.post('/classrooms/:id/students/remove', prof, h(async req => {
   const c = await S.classroom(req.user, id(req.params.id));
-  return tx(async run => { const l = await R.leave(run, c.id, rolls(req.body.rolls).map(s => s.roll)); if (l.length) await told(run, req, c, 'Removed from class', few(l)); return { removed: l.length }; });
+  return tx(async run => { const l = await R.remove(run, c.id, rolls(req.body.rolls).map(s => s.roll)); if (l.length) await told(run, req, c, 'Removed from class', few(l)); return { removed: l.length }; });
 }));
 r.delete('/classrooms/:id/students/:roll', prof, h(async req => {
   const c = await S.classroom(req.user, id(req.params.id));
-  await tx(async run => { const l = await R.leave(run, c.id, [clean(req.params.roll)]); if (l.length) await told(run, req, c, 'Removed from class', l[0]); });
+  await tx(async run => { const l = await R.remove(run, c.id, [clean(req.params.roll)]); if (l.length) await told(run, req, c, 'Removed from class', l[0]); });
   return { ok: true };
 }));
 // Only for students on this professor's own list. Every reset is kept where admins see it.

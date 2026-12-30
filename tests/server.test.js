@@ -349,6 +349,12 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     await ok(go('/projector', { password: 'green mango 43' })); const s0 = await ok(prof(`/classrooms/${e}/start`, {})); await all(list, s0.session); await stop(s0.session); const two = await run(e); assert.ok((await Promise.all([add(two, far.roll), add(two, far.roll)])).every(r => r.status === 200)); assert.equal((await info(e)).students.length, 7); await ok(go(`/sessions/${two}/end`, {})); assert.equal(await came(e, far), '1 of 2');
     await wipe(c, e); await db.q("DELETE FROM logins WHERE kind = 'projector'");
   });
+  await t.test('removing a student settles what they still wait for, and the class leaves their phone', async () => {
+    const [a, b] = people.slice(168, 170), c = await klass('Removed', [a, b]), s = await begin(c), on = async p => (await ok(p.b('/my/classes'))).find(x => x.id === c), mine = async p => (await ok(p.b('/my/request'))).request;
+    for (const p of [a, b]) await ok(p.b('/my/request', { why: 'camera' })); await stop(s); assert.equal((await on(a)).waiting, 1);
+    await ok(prof(`/classrooms/${c}/students/remove`, { rolls: [a.roll] })); assert.equal(await on(a), undefined); assert.equal((await mine(a)).state, 'refused'); assert.equal((await mine(b)).state, 'waiting');
+    assert.deepEqual((await ok(prof('/requests?session=' + s))).map(k => k.roll), [b.roll]); assert.equal((await on(b)).waiting, 1); await wipe(c);
+  });
   await t.test('a student asks to leave a class, and its professor decides', async () => {
     const [a, b, d, out] = people.slice(164, 168), c = await klass('Wrong room', [a, b, d]), s = await begin(c), my = async p => { const x = (await ok(p.b('/my/classes'))).find(x => x.id === c); return x && [x.held, x.listed, x.leave]; }, ask = (p, body = {}) => p.b(`/my/classes/${c}/leave`, body), answer = (w, l, leave) => w(`/classrooms/${c}/leaving`, { rolls: l.map(p => p.roll), leave });
     await all([a, b, d], s); await stop(s); assert.deepEqual(await my(a), [1, true, null]);
