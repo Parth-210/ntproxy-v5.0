@@ -1,5 +1,5 @@
-// Adding students to a classroom: from an Excel or CSV file that is checked against the college list, by picking from the
-// college list by batch, range or name, or, while the class is empty, by letting them join when they scan.
+// Adding students to a classroom. While it is empty they can join by themselves when they scan, which is the easiest and comes
+// first. An Excel or CSV file, checked against the college list, is as good. Picking by hand is for a few students.
 const Enroll = (() => {
   const { api, el, toast, ask } = NT, many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
@@ -11,7 +11,7 @@ const Enroll = (() => {
   }
 
   // The sentence and the steps professors see here and in the walkthrough.
-  const BEST = 'One Excel or CSV file is the best, hassle-free way to enroll all the students of a class.', WAY = [['Excel', 'Upload the file as it is'], ['Google Sheets', 'File', 'Download', 'Microsoft Excel (.xlsx)']]; let app = 0;
+  const BEST = 'One Excel or CSV file adds the whole class at once.', WAY = [['Excel', 'Upload the file as it is'], ['Google Sheets', 'File', 'Download', 'Microsoft Excel (.xlsx)']]; let app = 0;
   function howTo() {
     const way = el('span'), seg = el('div.seg', { role: 'group', 'aria-label': 'Where your sheet is' }), draw = () => {
       seg.replaceChildren(...WAY.map(([t], i) => el('button', { type: 'button', 'aria-pressed': String(i === app), onclick: () => { app = i; draw(); seg.children[i].focus(); } }, t)));
@@ -51,8 +51,8 @@ const Enroll = (() => {
   }
 
   async function open(c) {
-    let how = 'csv', step = 1, got = null, drop = false, sheets = null; const picked = new Set(); let college = null;
-    const box = el('div.enroll'), err = el('p.err', { role: 'alert' }), here = new Set(c.students.map(s => s.roll)), ways = [['csv', 'Upload a file'], ['list', 'Pick from college list', 'College list'], ...(here.size ? [] : [['scan', 'Students join by scanning', 'By scanning']])];
+    let how = c.students.length ? 'csv' : 'scan', step = 1, got = null, drop = false, sheets = null; const picked = new Set(); let college = null;
+    const box = el('div.enroll'), err = el('p.err', { role: 'alert' }), here = new Set(c.students.map(s => s.roll)), ways = here.size ? [['csv', 'Upload a file'], ['list', 'Pick from college list', 'College list']] : [['scan', 'Students join by scanning', 'By scanning'], ['csv', 'Upload a file', 'File'], ['list', 'Pick by hand', 'By hand']];
     const seg = el('div.seg', { role: 'group', 'aria-label': 'How to add students' }, ways.map(([v, t, short]) => el('button', { type: 'button', onclick: () => { how = v; step = 1; paint(); } }, (ways.length > 2 && matchMedia('(max-width:560px)').matches && short) || t)));
     const go = () => box.closest('dialog').querySelector('[type=submit]'), backBtn = () => box.closest('dialog').querySelector('.acts button');
     const label = (t, on) => { const b = go(); b.textContent = t; b.disabled = !on; };
@@ -101,11 +101,12 @@ const Enroll = (() => {
       const rb = el('button.btn.soft', { type: 'button', onclick: apply }, 'Select');
       const t = NT.table({ rows: college, place: 'Search name or roll number', find: s => `${s.roll} ${s.name}`, cols, sort: [0, 1], none: 'No one here. Students already in this class are hidden.', pick: { set: picked, key: s => s.roll, change: () => some() } });
       t.filter(fits); t.search.addEventListener('input', () => some());
-      box.replaceChildren(seg, el('div.pickbar', t.search, sel, el('span.rangebox', from, rb)), el('div.selbar', n, clear, el('span.grow'), all), ...t.body, err); some();
+      box.replaceChildren(seg, here.size ? '' : el('p.mut', 'The slowest way. Scanning or one file does the whole class for you.'), el('div.pickbar', t.search, sel, el('span.rangebox', from, rb)), el('div.selbar', n, clear, el('span.grow'), all), ...t.body, err); some();
     }
     // No list at all. It is theirs to choose, and never happens by itself.
     function scan() {
-      box.replaceChildren(seg, el('div.byscan', el('span.badge', { svg: 'scan' }), el('b', 'Everyone who scans the first session joins'), el('p.mut', 'Later, anyone from the same batch can join by scanning too. Others have to ask, and you decide.')), err); label('Use this', true);
+      box.replaceChildren(seg, el('div.byscan', el('span.badge', { svg: 'scan' }), el('span.easy', 'Easiest'), el('b', 'Nothing to add. Students join by scanning'),
+        el('ul', [['scan', 'Everyone who scans the first session joins'], ['people', 'Later, the same batch can join too. Others ask you'], ['cap', 'No phone? Type the roll number on the projector']].map(([i, t]) => el('li', { svg: i }, t)))), err); label('Use this', true);
     }
     function paint() { err.textContent = ''; seg.childNodes.forEach((b, i) => b.setAttribute('aria-pressed', String(how === ways[i][0]))); backBtn().textContent = 'Cancel'; ({ csv, list, scan })[how](); }
 

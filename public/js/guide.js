@@ -10,7 +10,7 @@ const Guide = (() => {
   // How a class goes. It is told before the first session, or when How it works is pressed: on Home, or in the new class once it has students.
   const day = need => ({ id: 'day', need, h: 'Taking attendance in class', body: () => [el('ol.g-list', step(`Open ${host}/projector`, 'On the classroom PC'), step('Type your projector password', 'Then choose your class'), step('Students scan the QR', 'You see it here too'))] });
   // Shown the first time a request is on the page, with the real one under the pointer: on Home the line that leads to it.
-  const asked = { id: 'asked', alone: true, at: '.asked', tap: '.asked', h: 'Requests show up here', body: () => [el('p', 'Tap to answer them inside their session.')] }, asks = { id: 'asks', alone: true, at: '.asks', h: 'Answer requests here', body: () => [el('p', 'Were they in class? Then mark them present.')] };
+  const asked = { id: 'asked', alone: true, at: '.asked', tap: '.asked', h: 'Requests show up here', body: () => [el('p', 'Tap to answer them.')] }, asks = { id: 'asks', alone: true, at: '.asks', h: 'Answer requests here', body: () => [el('p', 'Were they in class? Then mark them present.')] };
   // at: what it points at, and without that on the page it waits. tap: what can be pressed right there. alone: not part of a row.
   const STEPS = {
     home: [
@@ -18,12 +18,12 @@ const Guide = (() => {
       { id: 'password', at: '#pw', tap: '#pw .btn', h: () => (find('#pw .btn') ? 'Set your projector password' : 'Your projector password'),
         body: () => [el('p', find('#pw .btn') ? 'You type it in class to start attendance.' : 'You type it in class. Forgot it? It is always here.')] },
       { id: 'class', at: '.sechead .pillbtn,.empty .btn', tap: '.sechead .pillbtn,.empty .btn', h: 'Make a class for each subject',
-        body: () => [el('p', 'Tap New class, then choose the student sheet.'), pc('Sheet on your laptop? Make the class there.')] },
+        body: () => [el('p', 'Tap New class. Students join by scanning, so you add nobody.'), pc('Rather upload a sheet? Do it on your laptop.')] },
       day(() => seen().includes('new') || !find('#main section')),
       { id: 'report', at: '[data-report]', h: 'Something not working?', body: () => [el('p', 'Tap it and write what went wrong.')] }, asked],
     class: [
       { id: 'students', at: '.how li:not(.done-step):first-child .link', tap: '.how li:not(.done-step):first-child .link', h: 'Add your students',
-        body: () => [el('p', 'Choose the student sheet, Excel or CSV.'), pc('Sheet on your laptop? Add it there.')] },
+        body: () => [el('p', 'Easiest: they join by scanning. Or upload the student sheet.'), pc('Sheet on your laptop? Add it there.')] },
       day(() => find('.tools button.sky') && !find('.tools a[download]')),
       { id: 'start', at: '.tools button.sky', h: 'Start session is for a few students',
         body: () => [pc('For the whole class, use the classroom PC.')] },

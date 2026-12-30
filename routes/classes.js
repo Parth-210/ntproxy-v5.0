@@ -51,7 +51,8 @@ async function records(where, v) {
 // The home page: every classroom in numbers, the latest sessions, and who comes least.
 r.get('/overview', need('professor'), h(async req => {
   const mine = 'c.professor_id = $1 AND c.archived_at IS NULL', me = [req.user.id];
-  const [rooms, people, mix, sessions, recent, { archived }] = await Promise.all([
+  const [leaving, rooms, people, mix, sessions, recent, { archived }] = await Promise.all([
+    q(`SELECT c.id AS room, c.name AS class, count(*)::int AS n FROM roster r JOIN classrooms c ON c.id = r.classroom_id WHERE ${mine} AND r.leave_asked IS NOT NULL GROUP BY c.id ORDER BY c.name`, me),
     // ended: also those that count for nobody, because nobody was marked present.
     q(`SELECT c.id, c.name, c.by_scan, (SELECT count(*)::int FROM sessions s WHERE s.classroom_id = c.id AND ${counted}) AS sessions, (SELECT count(*)::int FROM sessions s WHERE s.classroom_id = c.id AND s.ended_at IS NOT NULL AND s.counts IS NOT FALSE) AS ended FROM classrooms c WHERE ${mine} ORDER BY c.name`, me),
     records(mine, me), groups(mine, me),
@@ -64,7 +65,7 @@ r.get('/overview', need('professor'), h(async req => {
     one('SELECT count(*)::int AS archived FROM classrooms WHERE professor_id = $1 AND archived_at IS NOT NULL', me)
   ]);
   const low = people.filter(p => 100 * p.present < min * p.held), add = (l, k) => l.reduce((n, p) => n + p[k], 0);
-  return { min, archived, asks: await asks.tally(mine, me), students: new Set(people.map(p => p.roll)).size, low: new Set(low.map(p => p.roll)).size, sessions,
+  return { min, archived, asks: await asks.tally(mine, me), leaving, students: new Set(people.map(p => p.roll)).size, low: new Set(low.map(p => p.roll)).size, sessions,
     classes: rooms.map(c => { const l = people.filter(p => p.classroom === c.id); return { ...c, batch: blend(mix.filter(g => g.classroom === c.id)), students: l.length, held: add(l, 'held'), present: add(l, 'present'), low: low.filter(p => p.classroom === c.id).length, recent: recent.filter(s => s.classroom === c.id).map(({ classroom, ...s }) => s) }; }),
     lowest: low.sort((a, b) => a.present / a.held - b.present / b.held || b.held - a.held).slice(0, 4) };
 }));
@@ -78,7 +79,8 @@ r.post('/classrooms', need('professor'), h(async req => {
 }));
 r.get('/classrooms/:id', prof, h(async req => {
   const c = await S.classroom(req.user, id(req.params.id));
-  const [students, keys, mix, sessions, asked] = await Promise.all([
+  const [leaving, students, keys, mix, sessions, asked] = await Promise.all([
+    q('SELECT roll FROM roster WHERE classroom_id = $1 AND leave_asked IS NOT NULL ORDER BY leave_asked, roll', [c.id]),
     records('c.id = $1', [c.id]),
     q('SELECT r.roll, k.created_at, k.last_used_at FROM roster r JOIN students s ON s.roll = r.roll JOIN passkeys k ON k.student_id = s.id WHERE r.classroom_id = $1', [c.id]),
     groups('c.id = $1', [c.id]),
@@ -88,7 +90,7 @@ r.get('/classrooms/:id', prof, h(async req => {
     asks.tally('c.id = $1', [c.id])
   ]);
   const key = new Map(keys.map(k => [k.roll, k])), wait = new Map(asked.map(k => [k.session, k.n]));
-  return { id: c.id, name: c.name, by_scan: c.by_scan, professor: c.professor, archived: !!c.archived_at, batch: blend(mix), min, sessions: sessions.map(s => ({ ...s, asks: wait.get(s.id) || 0 })),
+  return { id: c.id, name: c.name, by_scan: c.by_scan, professor: c.professor, archived: !!c.archived_at, batch: blend(mix), min, leaving: leaving.map(s => s.roll), sessions: sessions.map(s => ({ ...s, asks: wait.get(s.id) || 0 })),
     students: students.map(({ classroom, ...s }) => ({ ...s, joined: key.has(s.roll), passkey_at: key.get(s.roll)?.created_at, passkey_used: key.get(s.roll)?.last_used_at })) };
 }));
 // One student's record in this classroom.
@@ -132,6 +134,15 @@ r.post('/classrooms/:id/students', prof, h(async req => {
     if (c.by_scan && (req.body.file === true || (!was.size && !(await run('SELECT 1 FROM sessions WHERE classroom_id = $1 AND ended_at IS NULL AND joins', [c.id])).length))) await R.listed(run, c.id);
     await join(run, c.id, fresh); if (req.body.missed !== false) await late(run, c.id, fresh); if (fresh.length) await told(run, req, c, 'Added to class', few(fresh.map(s => s.roll)));
     return { added: fresh.length, unknown: unknown.map(s => s.roll) };
+  });
+}));
+// Students who asked to leave: they go, or they are kept.
+r.post('/classrooms/:id/leaving', prof, h(async req => {
+  const c = await S.classroom(req.user, id(req.params.id)), l = rolls(req.body.rolls).map(s => s.roll);
+  return tx(async run => {
+    const asked = (await run('SELECT roll FROM roster WHERE classroom_id = $1 AND roll = ANY($2) AND leave_asked IS NOT NULL FOR UPDATE', [c.id, l])).map(s => s.roll); if (!asked.length) fail(409, 'This request was already answered or taken back.', 'answered');
+    if (req.body.leave === true) await R.leave(run, c.id, asked); else await run('UPDATE roster SET leave_asked = NULL, leave_kept = now() WHERE classroom_id = $1 AND roll = ANY($2)', [c.id, asked]);
+    await told(run, req, c, req.body.leave === true ? 'Removed from class' : 'Kept in class', few(asked)); return { done: asked.length };
   });
 }));
 r.post('/classrooms/:id/students/remove', prof, h(async req => {

@@ -75,6 +75,8 @@ CREATE TABLE roster (
   name TEXT NOT NULL,
   joined_in UUID, -- the session they joined in, by scanning or by an approved request
   missed UUID[], -- the sessions held before they joined, which have them as absent
+  leave_asked TIMESTAMPTZ, -- the student asked to leave, and the professor has not answered
+  leave_kept TIMESTAMPTZ, -- the professor kept them
   PRIMARY KEY (classroom_id, roll)
 );
 CREATE INDEX roster_roll ON roster(roll);

@@ -64,6 +64,12 @@ r.post('/my/request', need('student', 'setup'), h(async req => {
   return one(`${asks.SEE} WHERE k.student_id = $1 AND k.session_id = $2`, [u.id, session]);
 }));
 r.get('/my/request', need('student', 'setup'), h(async req => ({ request: await asks.latest(req.user.id) || null })));
+// They ask to leave a class, and its professor decides. Someone who was kept has to speak to the professor.
+r.post('/my/classes/:id/leave', need('student'), h(async req => {
+  const c = [id(req.params.id), req.user.roll]; if (req.body.cancel) { await q('UPDATE roster SET leave_asked = NULL WHERE classroom_id = $1 AND roll = $2', c); return { ok: true }; }
+  if (!(await q('UPDATE roster SET leave_asked = coalesce(leave_asked, now()) WHERE classroom_id = $1 AND roll = $2 AND leave_kept IS NULL RETURNING 1', c)).length) fail(409, 'Speak to your professor about this class.');
+  return { ok: true };
+}));
 r.get('/my/classes/:id', need('student'), h(req => sessionsOf(req.user.roll, id(req.params.id), mine)));
 module.exports = r;
 module.exports.recordScan = recordScan;

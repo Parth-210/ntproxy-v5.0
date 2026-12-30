@@ -349,6 +349,19 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     await ok(go('/projector', { password: 'green mango 43' })); const s0 = await ok(prof(`/classrooms/${e}/start`, {})); await all(list, s0.session); await stop(s0.session); const two = await run(e); assert.ok((await Promise.all([add(two, far.roll), add(two, far.roll)])).every(r => r.status === 200)); assert.equal((await info(e)).students.length, 7); await ok(go(`/sessions/${two}/end`, {})); assert.equal(await came(e, far), '1 of 2');
     await wipe(c, e); await db.q("DELETE FROM logins WHERE kind = 'projector'");
   });
+  await t.test('a student asks to leave a class, and its professor decides', async () => {
+    const [a, b, d, out] = people.slice(164, 168), c = await klass('Wrong room', [a, b, d]), s = await begin(c), my = async p => { const x = (await ok(p.b('/my/classes'))).find(x => x.id === c); return x && [x.held, x.listed, x.leave]; }, ask = (p, body = {}) => p.b(`/my/classes/${c}/leave`, body), answer = (w, l, leave) => w(`/classrooms/${c}/leaving`, { rolls: l.map(p => p.roll), leave });
+    await all([a, b, d], s); await stop(s); assert.deepEqual(await my(a), [1, true, null]);
+    // Only those in the class can ask, asking twice is one request, and it can be taken back.
+    assert.equal((await ask(out)).status, 409); assert.equal((await prof(`/my/classes/${c}/leave`, {})).status, 403); await ok(ask(a)); await ok(ask(a)); await ok(ask(b)); await ok(ask(d)); await ok(ask(d, { cancel: true })); assert.deepEqual(await my(a), [1, true, 'asked']); assert.deepEqual(await my(d), [1, true, null]);
+    assert.deepEqual((await info(c)).leaving, [a.roll, b.roll]); assert.deepEqual((await ok(prof('/overview'))).leaving.filter(x => x.room === c), [{ room: c, class: 'Wrong room', n: 2 }]);
+    // Nobody else answers, and only those who asked can go this way.
+    assert.equal((await answer(other, [a], true)).status, 404); assert.equal((await answer(a.b, [a], true)).status, 403); assert.equal((await answer(prof, [d], true)).status, 409);
+    assert.equal((await ok(answer(prof, [a, d], true))).done, 1); await ok(answer(prof, [b], false)); assert.deepEqual((await info(c)).students.map(x => x.roll), [b.roll, d.roll]); assert.equal((await answer(prof, [a], true)).status, 409);
+    // Gone from the student's own list, and what was taken stays with the professor. Someone who was kept can't ask again.
+    assert.equal(await my(a), undefined); assert.match(await ok(prof(`/classrooms/${c}/csv`)), new RegExp(a.roll)); assert.deepEqual(await my(b), [1, true, 'kept']); assert.equal((await ask(b)).status, 409); assert.deepEqual((await info(c)).leaving, []);
+    await ok(prof(`/classrooms/${c}/students`, { rolls: [a.roll] })); assert.deepEqual(await my(a), [1, true, null]); await wipe(c);
+  });
   await t.test('someone who joins late has the sessions held before as absent, unless the professor says no', async () => {
     const list = people.slice(0, 9), [extra, late, moved, twice, sheet] = people.slice(10, 15), c = await klass('Networks', list), R = `/classrooms/${c}/students`, days = [];
     // A list of 90 with 5 more in the room: approved on day 1, there is nothing they missed.

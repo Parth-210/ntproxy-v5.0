@@ -39,13 +39,31 @@ const Tour = (() => {
   const welcome = () => ({ node: el('div.page.hello', img('.logo'), el('h1', 'Welcome, ' + me.name), el('p.promise', { svg: 'eye' }, 'One minute, and nothing here is saved')), next: 'Start' });
 
   function make() {
-    const nav = el('div.it.new', { svg: 'plus' }, 'New class'), it = el('div.it.sel', CLASS), typed = el('span'), create = el('span.pill', 'Create'), veil = el('div.veil'), dlg = el('div.dlg', el('b', 'New class'), el('div.fld', typed), create), title = el('h3', CLASS), sub = el('p.mut', 'Now it needs its students');
+    const nav = el('div.it.new', { svg: 'plus' }, 'New class'), it = el('div.it.sel', CLASS), typed = el('span'), create = el('span.pill', 'Create'), veil = el('div.veil'), dlg = el('div.dlg', el('b', 'New class'), el('div.fld', typed), create), title = el('h3', CLASS), sub = el('p.mut', 'No students to add');
     const p = picture(() => { gone(dlg, veil, title, sub); it.style.cssText = 'opacity:0;height:0'; typed.textContent = ''; }, async (m, s) => {
       s.querySelector('.cur')?.remove(); const h = hand(m, s); await m.wait(700); await h.to(nav, 1300); await h.press(nav); m.free(m.to(veil, [{ opacity: 0 }, { opacity: 1 }], 600)); await m.come(dlg, 750, { y: 24, s: .97 });
       await m.wait(250); await m.write(typed, CLASS, 70); await m.wait(350); await h.to(create, 950); await h.press(create); m.free(m.to(veil, [{ opacity: 1 }, { opacity: 0 }], 600)); await m.go(dlg, 480);
       m.free(m.to(it, [{ height: '0px', opacity: 0 }, { height: '42px', opacity: 0, offset: .55 }, { height: '42px', opacity: 1 }], 950)); m.free(h.leave()); await m.wait(350); await m.come(title, 850); await m.come(sub, 850);
     }, el('div.win.mini', el('div.sidebar', el('div.nmx', img(), word()), el('div.it', { svg: 'home' }, 'Home'), el('div.cap', 'Classes'), it, nav), el('div.content', title, sub, [240, 330, 290].map(w => el('div.ghost', { style: `width:${w}px;margin-top:22px` }))), veil), dlg);
     return { node: el('div.page', el('h1', 'Make a class for each subject'), p.box, again(p.start)), start: p.start };
+  }
+
+  // The easiest way to fill a class: nothing. Phones scan the empty class, and each one becomes a line in the list.
+  function joining() {
+    const cv = el('canvas'), num = el('strong'), pc = el('div.win.pcw.left', el('div.in.qrin', cv, el('div', num, el('span', 'joined')))), mobs = Array.from({ length: 6 }, (_, i) => el('div.mob', el('i', { svg: 'check' }))), n = el('em');
+    const lines = PEOPLE.slice(0, 6).map(p => el('div.ln', el('b', p.roll), p.name, el('span', { svg: 'check', style: 'margin-left:auto;display:flex' }))), cls = el('div.win.classw', el('header', el('span', CLASS), n), lines), dots = mobs.map(() => el('div.dotback')), none = el('p.mut.nobody', 'Empty class');
+    const count = i => { num.textContent = i; n.textContent = `${i} student${i === 1 ? '' : 's'}`; };
+    const p = picture(() => { none.style.cssText = ''; gone(...lines, ...mobs, ...dots); mobs.forEach((x, i) => { x.classList.remove('in'); x.style.left = `${46 + i * 58}px`; }); count(0); paint(cv, QRS[0]); }, async m => {
+      m.free(m.come(pc, 1000, { x: -30, y: 0 })); await m.come(cls, 1000, { x: 30, y: 0 }); await m.wait(500);
+      mobs.forEach((x, i) => m.free(m.come(x, 750, { y: 60, delay: i * 90 }))); await m.wait(1300); m.free(m.to(none, [{ opacity: 1 }, { opacity: 0 }], 300));
+      for (let i = 0; i < 6; i++) {
+        mobs[i].classList.add('in'); if (i % 2) paint(cv, QRS[(i + 1) / 2]); const x = 62 + i * 58, y = 60 + i * 44;
+        m.free(m.to(dots[i], [{ opacity: 0, transform: `translate(${x}px,330px) scale(.5)` }, { opacity: 1, offset: .15 }, { opacity: 1, transform: `translate(${(x + 490) / 2}px,${y + 40}px) scale(1.1)`, offset: .55 }, { opacity: 0, transform: `translate(490px,${y + 44}px) scale(.6)` }], 800, { ease: EASE }));
+        m.free(m.come(lines[i], 700, { y: 14, delay: 560 })); m.free(m.wait(620).then(() => count(i + 1))); await m.wait(380);
+      }
+      await m.wait(700); for (let i = 7; i <= PEOPLE.length; i++) { count(i); if (i % 6 === 0) paint(cv, QRS[i / 6]); await m.wait(40 + i * 4); }
+    }, el('div.lab2.up.lft', 'Classroom PC'), pc, cls, none, ...mobs, ...dots);
+    return { node: el('div.page', el('span.easy', 'The easiest way'), el('h1', 'Students add themselves by scanning'), el('p.lead', 'No list, no typing. ', el('b', 'Everyone who scans the first session is in')), p.box, again(p.start)), start: p.start };
   }
 
   function students() {
@@ -58,7 +76,7 @@ const Tour = (() => {
       await m.to(file, [{ transform: 'none', opacity: 1 }, { transform: 'translate(225px,-22px) rotate(4deg)', opacity: 1, offset: .55 }, { transform: 'translate(448px,0) scale(.55)', opacity: 0 }], 1700, { ease: EASE });
       lines.forEach((x, i) => m.free(m.come(x, 850, { y: 18, delay: i * 150 }))); for (let i = 1; i <= PEOPLE.length; i++) { n.textContent = `${i} students`; await m.wait(30 + i * 3); }
     }, sheet, cls, el('div.path', bar), file);
-    return { node: el('div.page', el('h1', 'Add everyone with one file'), el('p.lead', 'The student sheet you already have. ', el('b', 'No sheet?'), ' They can join by scanning.'), p.box, again(p.start)), start: p.start };
+    return { node: el('div.page', el('h1', 'Have a class list? One file adds everyone'), el('p.lead', 'Just as good. ', el('b', 'Picking students by hand'), ' is the slowest way.'), p.box, again(p.start)), start: p.start };
   }
 
   function password() {
@@ -129,7 +147,7 @@ const Tour = (() => {
   }
 
   /* Around the steps */
-  const STEPS = [welcome, make, students, password, stuck, mixup, practice, ready], page = () => document.querySelector('.shell');
+  const STEPS = [welcome, make, joining, students, password, stuck, mixup, practice, ready], page = () => document.querySelector('.shell');
   let root = null, step = 0, now = null, main, back, next, dots, ctx;
   setNext = (text, soft) => { next.replaceChildren(text); next.className = 'btn' + (soft ? ' soft' : ''); };
   function shell() {
@@ -165,8 +183,8 @@ const Tour = (() => {
   async function point() {
     document.documentElement.classList.remove('touring'); await ctx.home(); if (root || shut) return; const has = ctx.has(), $ = NT.$, line = $('.asked'); scrollTo(0, 0); page().inert = true;
     const at = [[$('#main'), 'This is your dashboard', has.classes && has.password ? 'See and correct attendance here, any time.' : 'Just two things to do here now:', !(has.classes && has.password) && (() => el('div.two1', el('span', { svg: 'plus' }, 'Add your classes'), el('span', { svg: 'key' }, 'Set your projector password')))],
-      line && [line, 'Requests show up here', 'Press it to answer them inside their session.'],
-      [$('#new'), 'Add your classes here', 'Press New class, then upload the student sheet.'],
+      line && [line, 'Requests show up here', 'Press it to answer them.'],
+      [$('#new'), 'Add your classes here', 'Press New class. Students join by scanning, so you add nobody.'],
       has.password ? [$('#pw'), 'Your projector password', 'You type it in class. Forgot it? It is always here.'] : [$('#pw'), 'Set your projector password', 'You type it in class to start attendance.'],
       [$('#drawer [data-report]'), 'Something not working?', 'Press it and write what went wrong.']].filter(Boolean); let i = 0;
     const spot = el('div.spot', { style: 'opacity:0' }), note = el('div.note1', { role: 'dialog', 'aria-label': 'Where to begin', tabindex: -1, style: 'opacity:0' }), shade = el('div.shade'); document.body.append(shade, spot, note);
