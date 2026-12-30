@@ -250,6 +250,26 @@ r.post('/sessions/:id/marks', screen, h(async req => {
   const found = new Set(saved.map(m => m.roll));
   return { marks: await marksOf(s.id), missing: marks.filter(m => !found.has(m.roll)).map(m => m.roll) };
 }));
+/* A student without a phone, enrolled from the classroom screen by typing their roll number */
+// Whoever has this number at the college but is not in this session. When some are of a batch already in the class, only those.
+// Letters narrow it, as in cs45, and the full roll number always finds its student.
+r.get('/sessions/:id/find', screen, h(async req => {
+  const s = await S.open(req.user, uuid(req.params.id)), k = /^([A-Z0-9]*?)0*(\d+)$/.exec(String(req.query.n || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20)); if (!k) return [];
+  const l = await q(`SELECT t.roll, t.name, EXISTS (SELECT 1 FROM roster r JOIN students m ON m.roll = r.roll WHERE r.classroom_id = $4 AND ${R.SAME}) AS near FROM students t WHERE t.active AND ltrim(substring(t.roll FROM '[0-9]+$'), '0') = $2 AND right(regexp_replace(t.roll, '[0-9]+$', ''), length($3::text)) = $3 AND NOT EXISTS (SELECT 1 FROM attendance a WHERE a.session_id = $1 AND a.roll = t.roll)
+    ORDER BY near DESC, t.roll LIMIT 30`, [s.id, k[2], k[1], s.classroom_id]);
+  return l.filter(x => x.near || !l[0].near).map(({ roll, name }) => ({ roll, name }));
+}));
+// They join the class and are present. How the class fills otherwise stays as it is.
+r.post('/sessions/:id/enroll', screen, h(req => tx(async run => {
+  const s = await S.open(req.user, uuid(req.params.id)), mark = uuid(req.body.id), reason = because(req); await run('SELECT 1 FROM classrooms WHERE id = $1 FOR NO KEY UPDATE', [s.classroom_id]);
+  const [now] = await run('SELECT ended_at FROM sessions WHERE id = $1 FOR SHARE', [s.id]); if (!now || now.ended_at) fail(409, 'This session has ended.');
+  const [t] = await run('SELECT id, roll, name FROM students WHERE active AND roll = $1', [clean(req.body.roll)]); if (!t) fail(404, 'This student is not on the college list.');
+  const [{ n, on }] = await run('SELECT count(*)::int AS n, coalesce(bool_or(roll = $2), FALSE) AS on FROM roster WHERE classroom_id = $1', [s.classroom_id, t.roll]);
+  if (!on) { if (n >= MAX) fail(400, `A classroom can hold up to ${MAX} students.`); await join(run, s.classroom_id, [t], s.id); await late(run, s.classroom_id, [t]); await told(run, req, { id: s.classroom_id, name: s.class_name, professor: s.professor }, 'Added to class', t.roll); }
+  await run('INSERT INTO attendance (session_id, roll, name) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [s.id, t.roll, t.name]);
+  await S.saveMarks(s.id, [{ id: mark, roll: t.roll, present: true }], { source: req.user.role, id: req.user.id, projector: req.user.kind === 'projector', reason }, run);
+  asks.known(s.id, [t.id]); return { ok: true };
+})));
 /* Requests from students who could not scan */
 r.get('/requests', prof, h(async req => { const s = req.query.session && await S.open(req.user, uuid(req.query.session)); return s ? asks.waiting('s.id = $1', [s.id]) : req.user.role === 'admin' ? asks.waiting() : asks.waiting('c.professor_id = $1', [req.user.id]); }));
 // Approved, it is an ordinary mark by whoever approved it. Someone missing from the class list joins it first, and in a class that

@@ -337,6 +337,18 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     // A list chosen for an empty class instead of scanning decides as well.
     const d = await klass('List instead'); await ok(prof('/classrooms/' + d, { by_scan: true }, 'PATCH')); await ok(prof(`/classrooms/${d}/students`, { rolls: [cse[0].roll] })); assert.equal((await info(d)).by_scan, false); await wipe(d); await db.q('UPDATE students SET program = NULL, branch = NULL, specialization = NULL, admission_year = NULL');
   });
+  await t.test('a student without a phone is enrolled from the classroom screen, on any day, in any class', async () => {
+    const list = people.slice(0, 6), [a, b, far] = people.slice(160, 163), c = await klass('No phone', []), e = await klass('With a list', list), pc = browser('Windows NT'), go = (p, body) => pc(p, body, body ? 'POST' : 'GET', X), run = async c => (await ok(go(`/classrooms/${c}/start`, {}))).session, add = (s, roll) => go(`/sessions/${s}/enroll`, { id: randomUUID(), roll });
+    await ok(prof('/classrooms/' + c, { by_scan: true }, 'PATCH')); await db.q("DELETE FROM logins WHERE kind = 'projector'"); await ok(go('/projector', { password: 'green mango 43' }));
+    // Day 1 of an empty class. The others still join by scanning afterwards.
+    const one = await run(c); assert.deepEqual((await ok(go(`/sessions/${one}/find?n=161`))).map(s => s.roll), [a.roll]); assert.deepEqual((await ok(go(`/sessions/${one}/find?n=1`))).map(s => s.roll), ['UI24CS001', 'UI24EC001']); assert.deepEqual((await ok(go(`/sessions/${one}/find?n=ec1`))).map(s => s.roll), ['UI24EC001']); assert.deepEqual(await ok(go(`/sessions/${one}/find?n=%25`)), []);
+    await ok(add(one, a.roll)); assert.ok((await all(list, one)).every(r => r.joined)); assert.equal((await info(c)).by_scan, true); assert.equal((await ok(go(`/sessions/${one}/find?n=161`))).length, 0); assert.deepEqual((await ok(go('/sessions/' + one))).marks.find(m => m[0] === a.roll), [a.roll, 1, 'p']);
+    // Not by a student, another professor or a made-up number, and not in a session of another class.
+    assert.equal((await list[0].b(`/sessions/${one}/enroll`, { id: randomUUID(), roll: b.roll })).status, 403); assert.equal((await list[0].b(`/sessions/${one}/find?n=162`)).status, 403); assert.equal((await other(`/sessions/${one}/enroll`, { id: randomUUID(), roll: b.roll })).status, 404); assert.equal((await add(one, 'UI24CS999')).status, 404); await ok(go(`/sessions/${one}/end`, {})); assert.notEqual((await add(one, b.roll)).status, 200); assert.equal(await came(c, a), '1 of 1');
+    // A later day, and a class with a list: the days before count as absent. The same press twice adds once.
+    await ok(go('/projector', { password: 'green mango 43' })); const s0 = await ok(prof(`/classrooms/${e}/start`, {})); await all(list, s0.session); await stop(s0.session); const two = await run(e); assert.ok((await Promise.all([add(two, far.roll), add(two, far.roll)])).every(r => r.status === 200)); assert.equal((await info(e)).students.length, 7); await ok(go(`/sessions/${two}/end`, {})); assert.equal(await came(e, far), '1 of 2');
+    await wipe(c, e); await db.q("DELETE FROM logins WHERE kind = 'projector'");
+  });
   await t.test('someone who joins late has the sessions held before as absent, unless the professor says no', async () => {
     const list = people.slice(0, 9), [extra, late, moved, twice, sheet] = people.slice(10, 15), c = await klass('Networks', list), R = `/classrooms/${c}/students`, days = [];
     // A list of 90 with 5 more in the room: approved on day 1, there is nothing they missed.

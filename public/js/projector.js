@@ -179,12 +179,17 @@
       // The QR may stop early if someone closed it elsewhere, so this always replaces.
       if (added === l.added) l.closesAt = now + r.closes_in;
       heard(l, r.asks); if (r.ended && !l.m.queue.length) return finish(l);
-      if (r.size !== l.students.length) { const s = await api('/sessions/' + l.id); l.students = s.students; r.marks = s.marks; /* the newer of the two answers */ l.joins = s.joins; l.by_scan = s.by_scan; l.fresh = s.fresh; filling(l); l.m = Object.assign(new Marking({ students: s.students, marks: s.marks, waiting: l.m.queue, changed: draw }), { text: l.m.text, popup: l.m.popup, line: l.m.line, recent: l.m.recent, undoable: l.m.undoable }); }
+      if (r.size !== l.students.length) r.marks = await renew(l); // the newer of the two answers
       // A reply that set off before a save finished is already out of date.
       if (began === l.acked) { l.m.setServer(r.marks); if (r.name !== undefined && !l.naming) rename(l, r.name, r.class); }
       draw(); doubt(l, r.strangers);
     } catch (x) { if (l.dead) return; if (closed(x) && !l.ending) return gone(l, x); if (!closed(x)) { l.offline = true; wait = 2000; draw(); } }
     later(l, poll, wait);
+  }
+  // Someone joined the class, so the list is read again. What is being typed stays.
+  async function renew(l) {
+    const s = await api('/sessions/' + l.id); l.students = s.students; l.joins = s.joins; l.by_scan = s.by_scan; l.fresh = s.fresh; filling(l);
+    l.m = Object.assign(new Marking({ students: s.students, marks: s.marks, waiting: l.m.queue, changed: draw }), { text: l.m.text, popup: l.m.popup, line: l.m.line, recent: l.m.recent, undoable: l.m.undoable }); return s.marks;
   }
   async function save(l) {
     if (l.saving || l.waiting || l.dead || !l.m.queue.length) return;
@@ -232,7 +237,7 @@
   // It closes by itself 5 seconds after nobody is left to mark, or 10 seconds after the time is up. Any key or press starts
   // the seconds again, so nobody is cut off while marking, and it waits for marks that are not saved yet.
   function closing(l, now, open) {
-    const done = !l.joins && l.left === 0 && !l.askers.length && l.students.length > 0 && !l.naming; if (!done) l.stay = false;
+    const done = !l.joins && l.left === 0 && !l.offer && !l.askers.length && l.students.length > 0 && !l.naming; if (!done) l.stay = false;
     const why = l.closesAt === null || l.ending || l.hold || l.offline || l.m.queue.length ? null : done && !l.stay ? 'done' : open ? null : 'time';
     if (why !== l.why || !l.due) { l.why = why; l.wait = why === 'done' ? 5000 : 10000; l.due = why && now + l.wait; }
     const s = why ? Math.max(1, Math.ceil((l.due - now) / 1000)) : 0, bye = $('#bye'); put(bye, 'hidden', why !== 'done'); if ($('#out').classList.contains('byes') !== (why === 'done')) $('#out').classList.toggle('byes');
@@ -370,6 +375,22 @@
     if (byClick) { byClick = false; calling = null; } else if (i < 0) call(1); else calling = place = L.askers[i + 1]?.roll || null;
     if (!done) decide(L, r, present);
   };
+  // A number nobody in this class has: a student without a phone who is not on the list yet. The first Enter looks them up at the
+  // college and shows who it is, the next one adds them. So a mistyped number never adds anyone.
+  async function look(l, text) {
+    let found; const m = l.m; try { found = await api(`/sessions/${l.id}/find?n=${encodeURIComponent(text)}`); } catch { return; }
+    if (l.dead || !found.length || l.m.text || l.m.popup || calling || shut || l.m === m && m.recent[0]?.text !== text) return;
+    l.offer = { text, options: found, at: found.length > 1 ? -1 : 0, since: performance.now() }; draw();
+  }
+  async function enroll(l) {
+    const o = l.offer, s = o?.options[o.at]; if (!s || o.busy || performance.now() - o.since < 400) return; o.busy = true; const id = crypto.randomUUID();
+    try {
+      await api(`/sessions/${l.id}/enroll`, { body: { id, roll: s.roll } }); l.acked++; if (l.dead) return; const marks = await renew(l); l.acked++; if (l.dead) return; l.m.setServer(marks); if (l.offer === o) l.offer = null;
+      l.m.undoable.push({ id, roll: s.roll, present: true, before: { present: false, by: null } }); if (!l.m.text && !l.m.popup) l.m.popup = { text: o.text, options: [l.m.byRoll.get(s.roll)], at: 0, one: true, fresh: true };
+      draw();
+    } catch (x) { o.busy = false; if (!l.dead) toast(x.message); }
+  }
+  const pass = () => { L.offer = null; draw(); }, step = by => { const o = L.offer, n = o.options.length; o.at = o.at < 0 ? (by > 0 ? 0 : n - 1) : (o.at + by + n) % n; draw(); };
   // Undo says what the student is now, not only that something was undone.
   const undo = () => {
     const m = L.m; if (m.popup?.one) m.escape(); const u = m.undo(); if (!u) return toast('Nothing to undo', null, 1300);
@@ -391,7 +412,7 @@
 
     // One line under the box says what is happening, always the same height, so the numbers below never jump.
     const typed = m.text.trim(), f = p ? p.options : typed ? m.found : [], many = f.length > 1;
-    if (typed || p) calling = null;
+    if (typed || p) calling = null; if (typed || p || calling) l.offer = null; const o = l.offer;
     // A wrong number shows until the next one, and a pasted list shows all of its wrong ones.
     m.recent.forEach(r => { r.at ??= now; }); const lost = [...new Set(m.recent.filter(r => r.status === 'Not found' && now - r.at < 5000 && m.recent[0].at - r.at < 100).map(r => r.text))].reverse().join(', '), none = n => el('div.r.big.none', `No student with ${n}`);
     const said = m.recent.find(r => r.roll && now - r.at < SHOWN), is = r => m.of(r).present, left = l.left = m.unmarked.length;
@@ -403,9 +424,13 @@
     if (pocket) put($('#by-hand'), 'textContent', l.askers.length ? `${l.askers.length} couldn't scan` : l.joins ? 'Wrong class?' : 'Mark by hand'); $('.side').classList.toggle('some', left > 0);
     // Always in the same place, with the name it takes back. Its space is kept even while empty, so nothing above it moves.
     const u = m.undoable.at(-1), b = $('#back'), text = u ? u.all ? `all ${u.all.length}` : m.byRoll.get(u.roll)?.name || u.roll : ''; b.classList.toggle('on', !!u); put(b, 'disabled', !u); if (b.said !== text + u?.id) { b.said = text + u?.id; b.replaceChildren(el('kbd', 'Ctrl'), '+', el('kbd', 'Z'), el('b', 'Undo'), el('span', text)); if (u && !calm.matches) b.animate([{ opacity: 0, transform: 'translateY(.8rem)' }, {}], { duration: 200, easing: 'ease-out' }); }
-    const wait = p ? [...m.line, typed].filter(Boolean).join(', ') : '', what = JSON.stringify([l.id, f.map(s => [s.roll, is(s.roll)]), p?.at, p?.text, typed, wait, calling, calling && m.of(calling), over, lost, left, l.askers.length, on === total, said && [said.roll, said.at, is(said.roll)]]);
+    const wait = p ? [...m.line, typed].filter(Boolean).join(', ') : '', what = JSON.stringify([l.id, f.map(s => [s.roll, is(s.roll)]), p?.at, p?.text, typed, wait, calling, calling && m.of(calling), over, lost, left, l.askers.length, on === total, o && [o.text, o.at], said && [said.roll, said.at, is(said.roll)]]);
     if (what === picked) return; picked = what;
-    $('#out').classList.toggle('many', many);
+    $('#out').classList.toggle('many', many || o?.options.length > 1);
+    if (o?.options.length > 1) {
+      $('#pick').replaceChildren(el('h2', `${o.text} is not in this class`, el('small', 'Who is it?')), el('div.opts', { role: 'listbox', 'aria-label': 'Students at the college with this number' }, o.options.map((s, i) => el('button.r.opt', { type: 'button', role: 'option', 'aria-selected': String(i === o.at), onclick: () => { o.at = i; draw(); T.focus(); } }, row(s)))), keys(['↑ ↓', 'Choose'], o.at >= 0 ? ['Enter', 'Add, present', () => enroll(l)] : ['Esc', 'Skip', pass]));
+      $('#pick [aria-selected=true]')?.scrollIntoView({ block: 'nearest' }); return;
+    }
     if (many) {
       const n = p ? p.text : typed, choose = i => { if (!m.popup) m.enter(); m.choose(i); t.focus(); };
       $('#pick').replaceChildren(el('h2', `${f.length} students share ${n}`, wait && el('small', 'Next: ' + (wait.length > 18 ? wait.slice(0, 18) + '…' : wait))),
@@ -416,7 +441,8 @@
     const choose = left ? [['↑ ↓', 'Choose', () => call(1)], !l.joins && el('button.quiet', { type: 'button', onclick: everyone }, 'Mark all present')] : [], under = !calling && over && !m.of(over).by && m.byRoll.get(over);
     const [top, ...hints] = p ? [el('div.r.big.ok' + (p.fresh && now - p.since < 50 ? '.pop' : ''), row(f[0], mark(true))), ['Backspace', 'Absent', () => m.choose(0, false)], ['Esc', 'Leave', () => m.escape()]]
       : f.length ? [el('div.r.big.hit', row(f[0], m.of(f[0].roll).by && mark(is(f[0].roll)))), ['Enter', 'Present', () => m.enter()]]
-      : /\d/.test(typed) ? [none(typed)]
+      : /\d/.test(typed) ? [none(typed), ['Enter', 'Find at college', () => { m.enter(); look(l, typed); }]]
+      : o ? [el('div.r.big.hit', row(o.options[0])), ['Enter', 'Add, present', () => enroll(l)], ['Esc', 'Skip', pass], el('span.newcomer', 'Not in class')]
       : by ? [el('div.r.big' + (is(calling) ? '.ok' : '.bad'), row(who, mark(is(calling)))), ['↓', 'Next', () => call(1)]]
       : calling ? [el('div.r.big.hit', row(who)), ['Enter', add ? 'Add, present' : 'Present', () => answer(true)], ['Backspace', add ? 'Reject' : 'Absent', () => answer(false)]]
       : lost ? [none(lost)]
@@ -444,9 +470,10 @@
       return;
     }
     if (e.target.closest?.('button') && (e.key === 'Enter' || e.key === ' ') && (!e.target.closest('#pick') || e.target.closest('.quiet'))) return;
+    if (L.offer && /^(Enter|Escape|Backspace|ArrowUp|ArrowDown)$/.test(e.key)) { e.preventDefault(); if (e.repeat && e.key === 'Enter') return; return e.key === 'Enter' ? enroll(L) : /^Arrow/.test(e.key) ? L.offer.options.length > 1 && step(e.key === 'ArrowDown' ? 1 : -1) : pass(); }
     const m = L.m; if (m.popup?.one && !m.text && /^Arrow/.test(e.key)) m.escape();
     const idle = !m.popup && !m.text;
-    if (e.key === 'Enter') { e.preventDefault(); if (e.repeat) return; if (calling && idle) answer(true); else m.enter(); }
+    if (e.key === 'Enter') { e.preventDefault(); if (e.repeat) return; if (calling && idle) return answer(true); const text = m.text.trim(), odd = /\d/.test(text) && (!m.popup || m.popup.one) && !m.found.length; m.enter(); if (odd) look(L, text); }
     // Only when nothing is typed, so it still fixes a wrong number, and holding it down never marks anyone.
     else if (e.key === 'Backspace' && !m.text && (calling || m.popup?.at >= 0)) { e.preventDefault(); if (e.repeat) return; if (calling) answer(false); else m.choose(m.popup.at, false); }
     // An arrow also opens the choice while the shared number is still being typed.
@@ -487,7 +514,7 @@
   const filling = l => { $('.side').classList.toggle('joins', !!l.joins); $('#join').hidden = !l.joins; };
   // Many who scan but aren't on this list, and almost nobody who is: then it asks by itself, once.
   const doubt = (l, n = 0) => {
-    if (l.joins || l.sure || shut || calling || l.m.busy || l.ending) return; const odd = Math.max(n, [...l.asked.values()].filter(k => k.open && k.unlisted).length);
+    if (l.joins || l.sure || shut || calling || l.offer || l.m.busy || l.ending) return; const odd = Math.max(n, [...l.asked.values()].filter(k => k.open && k.unlisted).length);
     if (l.by_scan ? !elsewhere(l, odd) : odd < 5 || l.m.count * 3 > odd) return; l.sure = true; wrong(l, true);
   };
   // In a class that fills by scanning, many new students are normal. What tells is that almost nobody from before has come, once

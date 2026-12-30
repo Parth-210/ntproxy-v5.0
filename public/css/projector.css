@@ -111,3 +111,4 @@ html.pocket{font-size:10px!important}.pocket body{overflow:hidden}.pocket #p-liv
 /* The wall of squares behind the password. */
 #wall{position:absolute;left:0;top:0;pointer-events:none}#p-code>.corner,#p-code>main{position:relative;z-index:1}#pin{z-index:1}#p-code{overflow:hidden}
 #wall-say{position:absolute;left:0;right:0;margin:auto;pointer-events:none;animation:up .6s}#wall-say[hidden]{display:none}
+#pick .newcomer{margin-left:auto;color:var(--mut);white-space:nowrap}
