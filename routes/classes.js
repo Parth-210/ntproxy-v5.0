@@ -52,7 +52,8 @@ async function records(where, v) {
 r.get('/overview', need('professor'), h(async req => {
   const mine = 'c.professor_id = $1 AND c.archived_at IS NULL', me = [req.user.id];
   const [rooms, people, mix, sessions, recent, { archived }] = await Promise.all([
-    q(`SELECT c.id, c.name, c.by_scan, (SELECT count(*)::int FROM sessions s WHERE s.classroom_id = c.id AND ${counted}) AS sessions FROM classrooms c WHERE ${mine} ORDER BY c.name`, me),
+    // ended: also those that count for nobody, because nobody was marked present.
+    q(`SELECT c.id, c.name, c.by_scan, (SELECT count(*)::int FROM sessions s WHERE s.classroom_id = c.id AND ${counted}) AS sessions, (SELECT count(*)::int FROM sessions s WHERE s.classroom_id = c.id AND s.ended_at IS NOT NULL AND s.counts IS NOT FALSE) AS ended FROM classrooms c WHERE ${mine} ORDER BY c.name`, me),
     records(mine, me), groups(mine, me),
     q(`SELECT l.id, l.name, l.started_at, l.ended_at, l.classroom, l.class, l.nth, n.total, n.present FROM (SELECT * FROM (SELECT s.id, s.name, s.started_at, s.ended_at, s.counts, c.id AS classroom, c.name AS class, row_number() OVER (PARTITION BY c.id ORDER BY s.started_at, s.id)::int AS nth
       FROM sessions s JOIN classrooms c ON c.id = s.classroom_id WHERE ${mine}) s WHERE s.counts IS NOT FALSE ORDER BY s.ended_at IS NULL DESC, s.started_at DESC LIMIT 4) l,
@@ -95,7 +96,7 @@ r.get('/classrooms/:id/students/:roll', prof, h(async req => {
   const c = await S.classroom(req.user, id(req.params.id)), roll = clean(req.params.roll);
   const s = await one(`SELECT r.roll, r.name, st.email, (k.id IS NOT NULL) AS joined FROM roster r LEFT JOIN students st ON st.roll = r.roll LEFT JOIN passkeys k ON k.student_id = st.id WHERE r.classroom_id = $1 AND r.roll = $2`, [c.id, roll]);
   if (!s) fail(404, 'This student is not in this classroom.');
-  return { ...s, sessions: await q(`SELECT s.id, s.name, s.started_at, a.present, a.source, a.marked_at FROM attendance a JOIN sessions s ON s.id = a.session_id WHERE a.roll = $2 AND s.classroom_id = $1 AND ${counted} ORDER BY s.started_at DESC`, [c.id, roll]) };
+  return { ...s, sessions: await S.sessionsOf(roll, c.id) };
 }));
 // Kept in the admins' history when an admin did it. few: roll numbers, shortened when there are many.
 const told = (run, req, c, what, detail, gone) => note(run, req.user, 'classes', what, `${c.name}, ${c.professor}`, detail, gone ? null : 'classrooms=' + c.id);

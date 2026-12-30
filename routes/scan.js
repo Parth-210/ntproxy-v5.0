@@ -2,7 +2,7 @@ const { q, one } = require('../lib/db');
 const { h, fail, id } = require('../lib/http');
 const { load, need, seal, unseal, cookies, setCookie } = require('../lib/auth');
 const { read } = require('../lib/qr');
-const { saveMarks, scanId, mine, classesOf, spare } = require('../lib/sessions');
+const { saveMarks, scanId, mine, classesOf, sessionsOf, spare } = require('../lib/sessions');
 const { minAttendance } = require('../lib/config');
 const device = require('../lib/device'), asks = require('../lib/asks'), { scanIn } = require('../lib/roster');
 const r = require('express').Router();
@@ -58,7 +58,6 @@ r.post('/my/request', need('student', 'setup'), h(async req => {
   return one(`${asks.SEE} WHERE k.student_id = $1 AND k.session_id = $2`, [u.id, session]);
 }));
 r.get('/my/request', need('student', 'setup'), h(async req => ({ request: await asks.latest(req.user.id) || null })));
-r.get('/my/classes/:id', need('student'), h(req => q(`SELECT s.id, s.name, s.started_at, a.present, a.source, a.marked_at FROM attendance a JOIN sessions s ON s.id = a.session_id
-  WHERE a.roll = $1 AND s.classroom_id = $2 AND ${mine} ORDER BY s.started_at DESC`, [req.user.roll, id(req.params.id)])));
+r.get('/my/classes/:id', need('student'), h(req => sessionsOf(req.user.roll, id(req.params.id), mine)));
 module.exports = r;
 module.exports.recordScan = recordScan;

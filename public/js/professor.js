@@ -95,14 +95,14 @@
       return el('article.cl', { onclick: e => e.target.closest('a,button') || go(open.slice(1)) },
         el('header', el('h3', el('a', { href: open }, c.name)), el('p', l ? [dot(), ' Taking attendance now' + running(l)] : [c.batch, many(c.students, 'student')].filter(Boolean).join(', '))),
         c.sessions ? el('div.how-far', el('div', el('b.num' + (below(c.present, c.held) ? '.low' : ''), share(c.present, c.held) || '–'), el('span', 'average attendance', el('br'), `over ${many(c.sessions, 'session')}`)),
-          c.recent.length > 1 && el('div.mini-bars', { role: 'group', 'aria-label': 'Attendance in the last sessions' }, c.recent.map(s => { const t = `${day(s.started_at)}: ${s.present} of ${s.total} present`; return el('a', { href: '#lecture=' + s.id, title: t, 'aria-label': t }, el('i', { style: `height:${Math.max(6, 100 * s.present / (s.total || 1))}%` })); }))) : el('p.none', c.students ? 'No sessions yet.' : c.by_scan ? 'Students join by scanning.' : 'No students yet.'),
+          c.recent.length > 1 && el('div.mini-bars', { role: 'group', 'aria-label': 'Attendance in the last sessions' }, c.recent.map(s => { const t = `${day(s.started_at)}: ${s.present} of ${s.total} present`; return el('a', { href: '#lecture=' + s.id, title: t, 'aria-label': t }, el('i', { style: `height:${Math.max(6, 100 * s.present / (s.total || 1))}%` })); }))) : el('p.none', c.ended ? `${many(c.ended, 'session')}, nobody marked present yet.` : c.students ? 'No sessions yet.' : c.by_scan ? 'Students join by scanning.' : 'No students yet.'),
         c.sessions ? el('footer', el('span' + (c.low ? '.low' : ''), el('b', c.low), `${c.low === 1 ? ' student' : ' students'} below ${min}%`), el('a.btn', { href: `/api/classrooms/${c.id}/csv`, download: true, 'aria-label': `Download attendance for ${c.name}` }, { svg: 'down' }, 'Download attendance'))
           : el('footer', c.students || c.by_scan ? el('a.btn.soft', { href: open }, 'Open class') : el('button.btn', { type: 'button', onclick: () => add({ ...c, students: [] }) }, 'Add students')));
     };
     const row = (href, a, b, end, click) => el('a.li', { href, onclick: click }, el('span', el('b', a), el('small', b)), end, { svg: 'right' });
     const near = d => { const k = x => when(x, { dateStyle: 'short' }), n = Date.now(); return k(d) === k(n) ? 'Today' : k(d) === k(n - 864e5) ? 'Yesterday' : day(d); };
     if (phone.matches) {
-      const line = c => { const l = on(c), open = '#class=' + c.id; return el('div.rowl', el('a.cover', { href: open, 'aria-label': c.name }), two(c.name, l ? [dot(), ' Running now' + running(l)] : !c.students && c.by_scan ? ['Students join by scanning'] : [many(c.students, 'student'), !c.sessions ? 'no sessions yet' : c.low ? el('i.low', `${c.low} below ${min}%`) : ''].filter(Boolean).flatMap((x, i) => (i ? [', ', x] : [x]))),
+      const line = c => { const l = on(c), open = '#class=' + c.id; return el('div.rowl', el('a.cover', { href: open, 'aria-label': c.name }), two(c.name, l ? [dot(), ' Running now' + running(l)] : !c.students && c.by_scan ? ['Students join by scanning'] : [many(c.students, 'student'), !c.sessions ? (c.ended ? 'nobody present yet' : 'no sessions yet') : c.low ? el('i.low', `${c.low} below ${min}%`) : ''].filter(Boolean).flatMap((x, i) => (i ? [', ', x] : [x]))),
         c.sessions ? [two(share(c.present, c.held) || '–', 'average', '.r' + (below(c.present, c.held) ? '.low' : '')), el('a.round.small', { href: `/api/classrooms/${c.id}/csv`, download: true, 'aria-label': `Download attendance for ${c.name}` }, { svg: 'down' })] : c.students || c.by_scan ? el('i.chev', { svg: 'left' }) : el('button.pillbtn', { type: 'button', onclick: () => add({ ...c, students: [] }) }, 'Add students')); };
       main.replaceChildren(...[el('div.title', el('h1', 'Welcome, ' + me.name)), asked(o.asks), several && el('div.nums', num(pct(sum('present'), sum('held')) || '–', 'Average attendance'), num(o.students, o.students === 1 ? 'Student' : 'Students'), num(o.low, `Below ${min}%`)),
         el('div.sechead', el('h2.sec', several ? 'Your classes' : 'Your class'), el('button.pillbtn', { type: 'button', onclick: () => create() }, { svg: 'plus' }, 'New class')), el('div.group', o.classes.map(line)),
@@ -119,8 +119,8 @@
   }
 
   /* One class: its sessions, and its students with their passkeys */
-  // A session that counts for nobody says so wherever it is listed.
-  const tag = s => (s.counted || !s.ended_at ? '' : el('span.chip', s.archived ? 'Archived' : 'Not counted'));
+  // A session that counts for nobody says so wherever it is listed. While requests wait in it, that isn't known yet.
+  const tag = s => (s.counted || !s.ended_at || s.asks ? '' : el('span.chip', s.archived ? 'Archived' : 'Not counted'));
   async function room(id, hash) {
     const [c] = await Promise.all([api('/classrooms/' + id), known]); if (location.hash !== hash) return; min = c.min; const say = x => JSON.stringify(x, (k, v) => (k === 'passkey_used' ? undefined : v)), was = say(c);
     const live = c.sessions.find(s => !s.ended_at), counted = c.sessions.filter(s => s.counted), sum = k => c.students.reduce((n, s) => n + s[k], 0); let table;
@@ -175,21 +175,21 @@
   // One student: every session, and what can be done for them.
   async function student(c, row, after) {
     let s; try { s = await api(`/classrooms/${c.id}/students/${row.roll}`); } catch (x) { return toast(x.message); }
-    const n = s.sessions.filter(x => x.present).length, BY = { scan: 'Scanned', professor: 'Marked by you', admin: 'Changed' };
-    const what = await ask(s.name, el('div', el('p.mut', [s.roll, s.email].filter(Boolean).join(', ')), el('div.stats', el('div', el('b.num', exact(n, s.sessions.length) || '–'), el('span.mut', `Present in ${n} of ${s.sessions.length}`))),
+    const held = s.sessions.filter(x => x.counted), n = held.filter(x => x.present).length, BY = { scan: 'Scanned', professor: 'Marked by you', admin: 'Changed' };
+    const what = await ask(s.name, el('div', el('p.mut', [s.roll, s.email].filter(Boolean).join(', ')), el('div.stats', el('div', el('b.num', exact(n, held.length) || '–'), el('span.mut', `Present in ${n} of ${held.length}`))),
       phone.matches && el('div.passrow', { svg: 'key' }, el('span', row.joined ? 'Passkey set up ' + date(row.passkey_at) : 'No passkey yet'), row.joined && el('button.rev', { type: 'button', onclick: e => { e.target.closest('dialog').shut(); revoke(c, row, after); } }, 'Revoke')),
-      el('div.lines', s.sessions.length ? s.sessions.map(x => el('div', el('span', x.name || when(x.started_at), el('small', x.source ? BY[x.source] : 'No scan')), chip(x.present))) : el('p.mut', 'No sessions yet.'))),
+      el('div.lines', s.sessions.length ? s.sessions.map(x => el('div', el('span', x.name || when(x.started_at), el('small', x.asked_at ? 'Asked to be marked present' : x.source ? BY[x.source] : 'No scan')), x.asked_at ? el('span.chip', 'Waiting') : chip(x.present))) : el('p.mut', 'No sessions yet.'))),
     [{ text: 'Remove from class', kind: 'warn', value: 'remove' }, { text: 'Done' }]);
     if (what === 'remove') remove(c, s);
   }
 
   /* One session: who was there, and corrections */
   async function lecture(id, hash) {
-    const s = await api('/sessions/' + id); if (location.hash !== hash) return; const live = !s.ended_at;
+    const [s, asks] = await Promise.all([api('/sessions/' + id), api('/requests?session=' + id).catch(() => [])]); if (location.hash !== hash) return; const live = !s.ended_at;
     here = s.classroom; const title = live ? s.name || 'Running now' : nameOf(s); document.title = `${title} · ${s.class}`;
     const got = new Map(s.marks.map(([r, p, by]) => [r, { p, by }])), BY = { s: 'Scan', p: 'You', a: 'Changed' }, is = x => !!got.get(x.roll)?.p; let only = memo.marks.only || 'all', saves = 0, waiting = 0, was = '';
     // Students who could not scan. Marking them in the list below answers them too.
-    const reqs = el('div'); let asked = ''; const requests = async () => { try { const l = await api('/requests?session=' + id), next = JSON.stringify(l); if (location.hash !== hash || next === asked) return; asked = next; reqs.replaceChildren(Asks(l, { done: async () => { const n = await api('/sessions/' + id).catch(() => null); if (!n || location.hash !== hash) return; if (n.students.length !== s.students.length) { s.students = n.students; t.set(n.students); } saves++; take(n.marks); fill(); requests(); } })); } catch {} };
+    const reqs = el('div'); let asked = '', open = 0; const requests = async list => { try { const l = list || await api('/requests?session=' + id), next = JSON.stringify(l); if (location.hash !== hash || next === asked) return; asked = next; open = l.length; reqs.replaceChildren(Asks(l, { done: async () => { const n = await api('/sessions/' + id).catch(() => null); if (!n || location.hash !== hash) return; if (n.students.length !== s.students.length) { s.students = n.students; t.set(n.students); } saves++; take(n.marks); fill(); requests(); } })); if (!list) fill(); } catch {} };
     const note = el('div'), bar = el('div.bar'), slot = el('span.slot');
     const now = () => JSON.stringify([s.marks, s.counts, s.name]), take = marks => { s.marks = marks; got.clear(); marks.forEach(([r, p, by]) => got.set(r, { p, by })); };
     // Shown at once, then saved. If it can't be saved, it goes back to what it was.
@@ -206,9 +206,9 @@
       const n = s.students.filter(is).length, all = s.students.length, focus = main.contains(document.activeElement) && document.activeElement.dataset.k;
       slot.replaceChildren(group('Show', [['all', `All ${all}`], ['in', `Present ${n}`], ['out', `Absent ${all - n}`]], only, v => { only = memo.marks.only = v; fill(); })); t.filter(x => only === 'all' || is(x) === (only === 'in'));
       if (focus) main.querySelector(`[data-k="${CSS.escape(focus)}"]`)?.focus();
-      // It counts if anyone was present, unless someone decided otherwise.
+      // It counts if anyone was present, unless someone decided otherwise. While requests wait, nobody can say yet that no one was.
       const counts = s.counts ?? n > 0, d = s.decided, say = (head, text, btn) => el('div.livebar.ask', el('i', { svg: 'box' }), el('div', el('b', head), el('p', text)), el('span.grow'), el('button.btn', { onclick: e => turn(true, e.currentTarget) }, btn)); away.hidden = live || !counts;
-      note.replaceChildren(live || counts ? '' : d ? say('This session is archived', `It does not count for anyone${s.took_out ? `, and the ${s.took_out === 1 ? 'student' : s.took_out + ' students'} who joined in it ${s.took_out === 1 ? 'is' : 'are'} out of the class` : ''}. Archived ${when(d.at)}.`, 'Restore') : say('Nobody was present', 'So this session does not count for anyone.', 'Count it anyway'));
+      note.replaceChildren(live || counts || (open && !d) ? '' : d ? say('This session is archived', `It does not count for anyone${s.took_out ? `, and the ${s.took_out === 1 ? 'student' : s.took_out + ' students'} who joined in it ${s.took_out === 1 ? 'is' : 'are'} out of the class` : ''}. Archived ${when(d.at)}.`, 'Restore') : say('Nobody was present', 'So this session does not count for anyone.', 'Count it anyway'));
     }
     const turn = async (on, b, out) => { const free = b ? spin(b) : () => {}; try { const r = await api(`/sessions/${id}/counts`, { body: { counts: on, out } }); toast(on ? 'This session counts for everyone' + (r.back ? `, and ${many(r.back, 'student')} ${r.back === 1 ? 'is' : 'are'} back` : '') : 'Session archived' + (r.out ? `, ${many(r.out, 'student')} removed` : ''), on ? null : { text: 'Undo', run: () => turn(true) }); await route(); } catch (x) { toast(x.message); free(); } };
     const away = el('button', { onclick: async () => {
@@ -220,7 +220,7 @@
     main.replaceChildren(phone.matches ? navbar('#class=' + s.classroom, s.class, title, !live && el('a.pillbtn', { href: `/api/sessions/${id}/csv`, download: true, 'aria-label': 'Download this session' }, { svg: 'down' }, 'Download')) : el('a.link.back', { href: '#class=' + s.classroom }, { svg: 'left' }, s.class), el('div.title', el('div', el('h1', live ? title : nameSession(s, el('span', title), route)), el('p.mut', live ? [dot(), ` Started ${time(s.started_at)}${s.joins ? '. Everyone who scans joins the class' : ''}`] : s.started_at === s.ended_at ? `${day(s.started_at)}, ${time(s.started_at)}` : phone.matches ? `${day(s.started_at)}, ${time(s.started_at)} to ${time(s.ended_at)}` : `${day(s.started_at)}, started ${time(s.started_at)}, ended ${time(s.ended_at)}`)),
       el('div.tools', live ? [el('button.btn.warn', { onclick: () => end(s) }, 'End session'), el('button.btn', { onclick: async () => { if (phone.matches || await askScreen('Show QR here', () => true)) toScreen(id); } }, { svg: 'screen' }, 'Show QR here')] : !phone.matches && download(`/api/sessions/${id}/csv`, 'Download this session', 'Opens in Excel'))), reqs, note, bar, ...t.body,
     el('div.under', el('button', { onclick: () => history(id) }, { svg: 'clock' }, 'See every change'), away));
-    fill(); requests(); let few = -1;
+    requests(asks); fill(); let few = -1;
     // While it runs, this follows the classroom screen.
     if (live) follow(2000, async () => { if (waiting) return; const k = saves; try { const r = await api(`/sessions/${id}/live?from=9e15`); if (location.hash !== hash) return; if (r.ended) { at = null; return route(); } if (few !== r.asks.length) { few = r.asks.length; requests(); } if (r.size !== s.students.length) { s.students = (await api('/sessions/' + id)).students; t.set(s.students); } const next = JSON.stringify(r.marks); if (k !== saves || waiting || next === was) return; was = next; take(r.marks); fill(); } catch (x) { if (x.status === 404 && location.hash === hash) { toast('This session was discarded'); go('class=' + s.classroom); } } });
     else follow(20000, async () => { requests(); try { const n = await api('/sessions/' + id); if (location.hash === hash && !waiting && !busy() && JSON.stringify([n.marks, n.counts, n.name]) !== now()) route(); } catch {} });

@@ -524,7 +524,7 @@
     const none = !l.m.count && !l.m.queue.length && !l.m.server.size, early = l.off === null || performance.now() + l.off - new Date(l.started_at) < 5 * 60e3, p = el('p'), b = (text, v, soft = true) => el('button.btn' + (soft ? '.soft' : ''), { type: 'button', onclick: () => shut(v) }, text), keep = b('Keep going');
     const asked = beside('End session', el('h1', 'End session?'), p, el('div.acts', b(own ? 'End session' : 'End & log out', 'end', false), !l.joins && (none || early) && b('Wrong class?', 'wrong'), keep));
     // Students can still scan while this is open, so the number keeps up.
-    refresh = () => { const n = l.m.students.length - l.m.count; p.textContent = none && n === l.m.students.length ? 'Nobody is marked, so it will not count for anyone.' : n ? `${n} will be marked absent.` : l.joins ? `${l.m.count} joined, all present.` : 'Everyone is present.'; if (l.askers.length) p.textContent += ` You can still answer the ${l.askers.length === 1 ? 'request' : l.askers.length + ' requests'} later, on your page.`; };
+    refresh = () => { const n = l.m.students.length - l.m.count; p.textContent = none && n === l.m.students.length ? (l.askers.length ? 'Nobody is marked present yet.' : 'Nobody is marked, so it will not count for anyone.') : n ? `${n} will be marked absent.` : l.joins ? `${l.m.count} joined, all present.` : 'Everyone is present.'; if (l.askers.length) p.textContent += ` You can still answer the ${l.askers.length === 1 ? 'request' : l.askers.length + ' requests'} later, on your page.`; };
     refresh(); keep.focus(); // so a stray Enter never ends a class
     const go = await asked;
     if (l.dead || !go) return;
@@ -541,8 +541,8 @@
   }
   // A classroom computer is logged out the moment the session ends. The result stays for 5 seconds, then the login is back.
   function finish(l, t) {
-    if (l.dead) return; t = t || { total: l.students.length, present: l.m.count }; stop(); show('p-ended'); if (!own) out();
-    $('#e-what').replaceChildren(`${l.class}, `, el('span', NT.when(l.started_at, { weekday: 'short', day: 'numeric', month: 'short' }))); $('#e-n').textContent = l.joins && t.present && t.present === t.total ? `${t.present} joined, all present` : t.present ? `${t.present} present, ${t.total - t.present} absent` : 'Nobody was present, so it does not count';
+    if (l.dead) return; t = t || { total: l.students.length, present: l.m.count }; stop(); show('p-ended'); if (!own) out(); const k = l.askers?.length, wait = k ? `${k} ${k === 1 ? 'request is' : 'requests are'} waiting on your page` : '';
+    $('#e-what').replaceChildren(`${l.class}, `, el('span', NT.when(l.started_at, { weekday: 'short', day: 'numeric', month: 'short' }))); $('#e-n').textContent = l.joins && t.present && t.present === t.total ? `${t.present} joined, all present` : t.present ? `${t.present} present, ${t.total - t.present} absent` + (wait && `. ${wait}`) : wait || 'Nobody was present, so it does not count';
     $('#e-acts').hidden = !own; $('#e-out').textContent = own ? '' : 'Logged out';
     if (own) $('#e-acts').replaceChildren(el('a.btn', { href: '/professor#lecture=' + l.id, onclick: () => full(false) }, 'See attendance')); else timer = setTimeout(code, 5000);
   }

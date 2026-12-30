@@ -323,6 +323,24 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     // One that is waiting in an older session joins there, and missed the others.
     const w = await begin(c), k = await asking(moved, w); await stop(w); await ok(admin('/requests/' + k.id, { approve: true })); assert.equal(await came(c, moved), '1 of 5'); assert.equal(await came(c, sheet), '0 of 5'); await wipe(c);
   });
+  await t.test('a session that waits for an answer is not shown as if it never happened', async () => {
+    const [a, b] = people.slice(150, 152), c = await klass('Waiting', [a]), mine = async p => { const x = (await ok(p.b('/my/classes'))).find(x => x.id === c); return [x.held, x.present, x.waiting]; }, days = async p => (await ok(p.b('/my/classes/' + c))).map(s => [!!s.asked_at, s.present]),
+      home = async () => { const x = (await ok(prof('/overview'))).classes.find(x => x.id === c); return [x.sessions, x.ended]; }, ask = async p => (await ok(p.b('/my/request', { why: 'scan' }))).id, answer = (k, approve) => ok(prof('/requests/' + k, { approve }));
+    assert.deepEqual([await mine(a), await home()], [[0, 0, 0], [0, 0]]);
+    // The only student asks in two sessions. The first is still running when they look.
+    const s1 = await begin(c), one = await ask(a); assert.deepEqual([await mine(a), await days(a), await home()], [[0, 0, 1], [[true, false]], [0, 0]]); await stop(s1); const s2 = await begin(c), two = await ask(a); await stop(s2);
+    assert.deepEqual([await mine(a), await days(a), await home()], [[0, 0, 2], [[true, false], [true, false]], [0, 2]]); assert.deepEqual((await info(c)).sessions.map(s => [s.counted, s.asks]), [[false, 1], [false, 1]]);
+    assert.deepEqual((await ok(prof(`/classrooms/${c}/students/${a.roll}`))).sessions.map(s => [s.id, s.counted, !!s.asked_at]), [[s2, false, true], [s1, false, true]]);
+    const seen = await ok(admin('/admin/people/students/' + a.roll)); assert.deepEqual([seen.sessions.filter(s => s.asked_at).length, seen.classes.find(x => x.id === c).waiting], [2, 2]); assert.deepEqual((await ok(admin('/admin/lectures'))).filter(s => s.classroom === c).map(s => s.asks), [1, 1]);
+    // One approved, one rejected. Nobody was present in the rejected one, so it counts for nobody.
+    await answer(one, true); assert.deepEqual([await mine(a), await home()], [[1, 1, 1], [1, 2]]); await answer(two, false); assert.deepEqual([await mine(a), await days(a)], [[1, 1, 0], [[false, true]]]);
+    // Others were present, so the session counts, but on their own page not for whoever still waits. The professor's list says absent until it is answered.
+    await ok(prof(`/classrooms/${c}/students`, { rolls: [b.roll] })); const s3 = await begin(c); await all([a], s3); const three = await ask(b); await stop(s3);
+    assert.deepEqual([await mine(b), await days(b), await came(c, b)], [[1, 0, 1], [[true, false], [false, false]], '0 of 2']); await answer(three, false); assert.deepEqual([await mine(b), await came(c, b)], [[2, 0, 0], '0 of 2']);
+    // Archived, nobody waits for it any more.
+    const s4 = await begin(c); await all([a], s4); await ask(b); await stop(s4); assert.deepEqual(await mine(b), [2, 0, 1]); await ok(prof(`/sessions/${s4}/counts`, { counts: false })); assert.deepEqual([await mine(b), await home()], [[2, 0, 0], [2, 3]]);
+    await wipe(c);
+  });
   await t.test('the wrong class on the screen is switched without a new login, and nobody stays in it', async () => {
     const list = people.slice(0, 5), room = people.slice(20, 30), right = await klass('Right class', room), wrong = await klass('Wrong class', list), empty = await klass('Empty class'), pc = browser('Windows NT'), go = (p, body) => pc(p, body, body ? 'POST' : 'GET', X), run = async c => (await ok(go(`/classrooms/${c}/start`, {}))).session; await ok(prof('/classrooms/' + empty, { by_scan: true }, 'PATCH'));
     await db.q("DELETE FROM logins WHERE kind = 'projector'"); await ok(go('/projector', { password: 'green mango 43' }));

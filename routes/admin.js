@@ -2,7 +2,7 @@ const { q, one, tx } = require('../lib/db');
 const { h, fail, text, id } = require('../lib/http');
 const { need } = require('../lib/auth');
 const { ROLL, clean, readClassList } = require('../lib/csv');
-const { counted, state, classesOf } = require('../lib/sessions'), { dayTime } = require('../lib/time');
+const { counted, state, classesOf, sessionsOf } = require('../lib/sessions'), { dayTime } = require('../lib/time');
 const { clear, reset } = require('../lib/passkeys'), note = require('../lib/note'), asks = require('../lib/asks'), stats = require('../lib/stats');
 const r = require('express').Router();
 r.use(need('admin'));
@@ -45,9 +45,9 @@ const rooms = (where = 'true', v) => q(`WITH ${OK}, t AS (SELECT ok.classroom_id
   FROM classrooms c JOIN professors p ON p.id = c.professor_id LEFT JOIN t ON t.classroom_id = c.id WHERE ${where} ORDER BY p.name, c.name`, v);
 r.get('/classrooms', h(() => rooms()));
 r.get('/stats', h(() => stats()));
-r.get('/lectures', h(() => q(`WITH t AS (SELECT session_id, count(*)::int AS total, count(*) FILTER (WHERE present)::int AS present, count(*) FILTER (WHERE present AND source <> 'scan')::int AS by_hand FROM attendance GROUP BY 1)
+r.get('/lectures', h(async () => { const [l, wait] = await Promise.all([q(`WITH t AS (SELECT session_id, count(*)::int AS total, count(*) FILTER (WHERE present)::int AS present, count(*) FILTER (WHERE present AND source <> 'scan')::int AS by_hand FROM attendance GROUP BY 1)
   SELECT s.id, s.name, s.started_at, s.ended_at, ${state}, c.id AS classroom, c.name AS class, p.id AS professor_id, p.name AS professor, coalesce(t.total, 0) AS total, coalesce(t.present, 0) AS present, coalesce(t.by_hand, 0) AS by_hand
-  FROM sessions s JOIN classrooms c ON c.id = s.classroom_id JOIN professors p ON p.id = c.professor_id LEFT JOIN t ON t.session_id = s.id ORDER BY s.started_at DESC`)));
+  FROM sessions s JOIN classrooms c ON c.id = s.classroom_id JOIN professors p ON p.id = c.professor_id LEFT JOIN t ON t.session_id = s.id ORDER BY s.started_at DESC`), asks.tally('true')]), n = new Map(wait.map(k => [k.session, k.n])); return l.map(s => ({ ...s, asks: n.get(s.id) || 0 })); }));
 // Everything admins did, and every passkey reset, newest first. Marks changed in one go are one line.
 r.get('/history', h(async () => {
   const [marks, turns, resets, notes] = await Promise.all([
@@ -91,9 +91,7 @@ r.get('/people/:kind', h(req => { kind(req); return q(LIST[req.params.kind]); })
 // Everything about one student: their details, each class and each session. The roll number works in place of the id.
 r.get('/people/students/:id', h(async req => {
   const p = clean(req.params.id), s = await one(`SELECT s.*, (k.id IS NOT NULL) AS ready, k.created_at AS passkey_at, k.last_used_at AS passkey_used, (SELECT count(*)::int FROM reset_requests r WHERE r.student_id = s.id AND r.status = 'approved') AS resets FROM students s LEFT JOIN passkeys k ON k.student_id = s.id WHERE ${ROLL.test(p) ? 's.roll' : 's.id'} = $1`, [ROLL.test(p) ? p : id(p)]) || fail(404, 'This student is not on the list.');
-  const sessions = await q(`SELECT s.id, s.name, s.started_at, c.name AS class, a.present, a.source, a.marked_at FROM attendance a JOIN sessions s ON s.id = a.session_id JOIN classrooms c ON c.id = s.classroom_id
-    WHERE a.roll = $1 AND ${counted} ORDER BY s.started_at DESC`, [s.roll]);
-  return { ...s, classes: await classesOf(s.roll, true), sessions };
+  return { ...s, classes: await classesOf(s.roll, true), sessions: await sessionsOf(s.roll) };
 }));
 // Everything about one professor. Their projector password is never shown, only whether it is set.
 r.get('/people/professors/:id', h(async req => {

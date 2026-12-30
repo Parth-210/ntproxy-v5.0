@@ -201,16 +201,18 @@
   }
   const request = async (why, proof) => { const r = await Request.ask(why, proof); stop(); if (r.state === 'waiting') return asked(r); if (layer) leave(0); clear(); result(Request.answer(r)); };
   function asked(r) {
-    if (layer) leave(0); stop(); clear(); const d = el('div'); let shut = () => open('classes'); if (!calm.matches && window.Bits) bits = Bits(sheet, lite);
-    sheet.replaceChildren(d); sheet.classList.toggle('drawn', !!bits); Request.wait(d, r, el('button.btn.wide', { onclick: () => leave(MS) }, 'Done'), a => { pending.replaceChildren(); shut = result(a, d); }); rise(() => { clear(); shut(); }, true);
+    wish = r; fetchClasses(true).catch(() => {}); if (layer) leave(0); stop(); clear(); const d = el('div'); let shut = () => open('classes'); if (!calm.matches && window.Bits) bits = Bits(sheet, lite);
+    sheet.replaceChildren(d); sheet.classList.toggle('drawn', !!bits); Request.wait(d, r, el('button.btn.wide', { onclick: () => leave(MS) }, 'Done'), a => { wish = null; knownAt = 0; shut = result(a, d); }); rise(() => { clear(); shut(); }, true);
     if (bits) { bits.mode('rest'); sheet.before(bits.c); bits.work(d.querySelector('.badge')); }
   }
-  // Asked earlier: the answer may have come since. An approval is shown once, like a scan. Waiting shows above the classes.
-  const pending = el('div'); let looked = 0;
+  // Asked earlier: the answer may have come since. An approval is shown once, like a scan. The class's own card says that it
+  // waits. Whoever isn't in that class yet has no such card, so then it shows above the others.
+  // reading: the class page is open, and this draws it again.
+  const pending = el('div'); let looked = 0, wish = null, reading = null; const above = () => pending.replaceChildren(...(wish && known && !known.some(c => c.id === wish.room && c.waiting) ? [el('button.panel.card.asked', { onclick: () => asked(wish) }, el('span.two', el('b', wish.class), el('i', { svg: 'clock' }), el('span.mut', 'Request sent, waiting for approval')))] : []));
   async function follow() {
-    if (!Request.pending() || layer || Date.now() - looked < 5000) return; looked = Date.now(); const r = await Request.latest().catch(() => undefined); if (r === undefined || layer) return; if (!r) return Request.forget();
-    if (r.state === 'waiting') return pending.replaceChildren(el('button.panel.card.asked', { onclick: () => asked(r) }, el('span.two', el('b', r.class), el('i', { svg: 'clock' }), el('span.mut', 'Request sent, waiting for approval'))));
-    pending.replaceChildren(); if (cam) stop(); result(Request.answer(r));
+    if (!Request.pending() || (layer && !reading) || Date.now() - looked < 5000) return; looked = Date.now(); const r = await Request.latest().catch(() => undefined); if (r === undefined || (layer && !reading)) return; if (!r) return Request.forget();
+    if (r.state === 'waiting') { wish = r; above(); if (page === 'classes' && known && Date.now() - knownAt > 9e3) renew(true); return; }
+    wish = null; above(); knownAt = 0; if (layer) leave(0); if (cam) stop(); result(Request.answer(r));
   }
   setInterval(() => { if (!document.hidden && Request.pending()) follow(); }, 10000);
   const box = mine => mine === cam && main.querySelector('.cam video'); // its last picture stays behind the result
@@ -235,8 +237,8 @@
   // The reward after a scan. A spark charges the class's bar, then pushes it on to its new place, and the percentage pops. A perfect
   // class also gets a light running around its border. Only position, size and fading change, and everything extra is removed after.
   let just = null;
-  // The class scanned last is first in the list. This phone remembers the order.
-  const tops = () => { try { return JSON.parse(NT.saved('nt-top')) || []; } catch { return []; } }, sorted = l => { const t = tops(), at = c => t.indexOf(c.id) + 1 || 99; return [...l].sort((a, b) => at(a) - at(b)); };
+  // The class scanned last is first in the list, after any that waits for an answer. This phone remembers the order.
+  const tops = () => { try { return JSON.parse(NT.saved('nt-top')) || []; } catch { return []; } }, sorted = l => { const t = tops(), at = c => (c.waiting ? 0 : t.indexOf(c.id) + 1 || 99); return [...l].sort((a, b) => at(a) - at(b)); };
   // It glides up from its old place while the others make room.
   function raise(c, card) {
     const all = [...main.querySelectorAll('.cls')], was = all.map(n => n.getBoundingClientRect().top), moved = all[0] !== card; NT.saved('nt-top', JSON.stringify([c.id, ...tops().filter(x => x !== c.id)].slice(0, 30)));
@@ -269,21 +271,22 @@
     v.onerror = () => { say.textContent = "The video can't load. Check the internet and try again."; }; v.onclick = () => (v.paused ? v.play() : v.pause());
     NT.ask('How it works', el('div.film', say, v), [{ text: 'Got it' }], 'demo');
   }
+  const draw = list => { above(); return [pending, ...(list.length ? [Install.due() ? invite(classes, el('button.link', { onclick: () => { Install.later(); classes(); } }, 'Not now')) : '', ...total(list), ...sorted(list).map(c => el('button.panel.card.cls' + (perfect(c) ? '.pf' : ''), { 'data-c': c.id, onclick: () => one(c) }, el('span.two', el('b', c.name), el('b' + (perfect(c) ? '.star' : ''), perfect(c) && { svg: 'star' }, c.held ? Math.round(100 * c.present / c.held) + '%' : ''), el('span.mut', c.professor), el('span.mut', c.held ? `${c.present} of ${c.held}` : c.waiting ? '' : 'No sessions yet')), c.held ? el('span.meter', el('i.' + tone(c), { style: `width:${100 * c.present / c.held}%` })) : '', perfect(c) || brief(c) ? el('span.mut.say', tell(c)) : '', c.waiting ? el('span.say.pend', { svg: 'clock' }, c.waiting > 1 ? `${c.waiting} requests sent, waiting for approval` : 'Request sent, waiting for approval') : ''))] : [NT.nothing('people', 'No classes yet', `Your professor adds you with your roll number, ${me.roll}.`, el('button.btn.soft', { onclick: demo }, 'Show demo'))])]; };
+  const fill = list => main.replaceChildren(self(), el('h1', 'Attendance'), ...draw(list), NT.tell());
+  // Asks again behind the scenes, and draws only what changed. quiet: nobody is waiting for this, so a bad connection stays silent.
+  const renew = quiet => { const mine = turn, was = JSON.stringify(known); fetchClasses().then(l => { if (mine !== turn || JSON.stringify(l) === was) return; fill(l); reading?.(l); }, x => { if (mine !== turn) return; if (x.status === 401) location.replace('/'); else if (!quiet) NT.toast(x.message); }); };
   function classes() {
-    follow();
-    const draw = list => [pending, ...(list.length ? [Install.due() ? invite(classes, el('button.link', { onclick: () => { Install.later(); classes(); } }, 'Not now')) : '', ...total(list), ...sorted(list).map(c => el('button.panel.card.cls' + (perfect(c) ? '.pf' : ''), { 'data-c': c.id, onclick: () => one(c) }, el('span.two', el('b', c.name), el('b' + (perfect(c) ? '.star' : ''), perfect(c) && { svg: 'star' }, c.held ? Math.round(100 * c.present / c.held) + '%' : ''), el('span.mut', c.professor), el('span.mut', c.held ? `${c.present} of ${c.held}` : 'No sessions yet')), c.held ? el('span.meter', el('i.' + tone(c), { style: `width:${100 * c.present / c.held}%` })) : '', perfect(c) || brief(c) ? el('span.mut.say', tell(c)) : ''))] : [NT.nothing('people', 'No classes yet', `Your professor adds you with your roll number, ${me.roll}.`, el('button.btn.soft', { onclick: demo }, 'Show demo'))])];
-    if (!known || asking) return load('Attendance', fetchClasses, draw);
-    const mine = turn, was = JSON.stringify(known); main.replaceChildren(self(), el('h1', 'Attendance'), ...draw(known), NT.tell()); if (just) reward(known); if (Date.now() - knownAt < 5000) return;
-    fetchClasses().then(l => { if (mine === turn && JSON.stringify(l) !== was) main.replaceChildren(self(), el('h1', 'Attendance'), ...draw(l), NT.tell()); }, x => { if (mine !== turn) return; if (x.status === 401) location.replace('/'); else NT.toast(x.message); });
+    follow(); if (!known || asking) return load('Attendance', fetchClasses, draw);
+    fill(known); if (just) reward(known); if (Date.now() - knownAt >= 5000) renew();
   }
   const total = l => { const held = l.reduce((n, c) => n + c.held, 0), n = l.reduce((a, c) => a + c.present, 0); const all = n === held && l.some(perfect); return held && l.length > 1 ? [el('div.sum', el('b.num.' + (all ? 'full' : hint({ present: n, held, min: l[0].min })), Math.round(100 * n / held) + '%'), el('span.mut', `${n} of ${held} sessions`)), all ? el('p.all.star', { svg: 'star' }, 'Perfect in every class') : ''] : []; };
   // What is already known shows at once. The sessions fill in below when they arrive.
   const DAY = { weekday: 'short', day: 'numeric', month: 'short' }, TIME = { hour: 'numeric', minute: '2-digit' }, BY = { scan: 'Scanned ', professor: 'By professor, ', admin: 'Changed, ' };
   function one(c) {
     const box = el('div.panel.facts', { style: 'margin-top:0' }), mine = turn; let shut = false;
-    const fill = async () => { box.replaceChildren(); const ready = NT.loading(box, 5); try { const list = await api('/my/classes/' + c.id); if (shut || mine !== turn) return; ready(); box.replaceChildren(...(list.length ? list.map(s => el('div.line', el('span', when(s.started_at, DAY), el('small', (BY[s.source] || '') + when(s.marked_at || s.started_at, TIME))), el('span.st' + (s.present ? '' : '.no'), el('i'), s.present ? 'Present' : 'Absent'))) : [el('p.mut', { style: 'padding:.8rem 0' }, 'No sessions yet.')])); } catch (x) { if (shut || mine !== turn) return; if (x.status === 401) return location.replace('/'); box.replaceChildren(el('p.mut', { style: 'padding:.8rem 0' }, x.message), el('button.btn.soft', { style: 'margin-bottom:.8rem', onclick: fill }, 'Try again')); } finally { ready(); } };
-    detail.replaceChildren(el('div.top', el('button.link.back', { onclick: () => leave(MS) }, { svg: 'left' }, 'Attendance'), el('b', { 'aria-hidden': 'true' }, c.name)), el('h1', c.name), el('p.mut.prof', c.professor), ...[c.held && el('div.sum', el('b.num.' + tone(c), Math.round(100 * c.present / c.held) + '%'), el('span.mut', `${c.present} of ${c.held} sessions`)), (perfect(c) || brief(c)) && el('p.mut.goal', tell(c))].filter(Boolean), box);
-    push(() => { shut = true; }); fill();
+    const fill = async quiet => { if (quiet !== true) box.replaceChildren(); const ready = quiet === true ? () => {} : NT.loading(box, 5); try { const list = await api('/my/classes/' + c.id); if (shut || mine !== turn) return; ready(); box.replaceChildren(...(list.length ? list.map(s => el('div.line', el('span', when(s.started_at, DAY), el('small', s.asked_at ? 'Request sent ' + when(s.asked_at, TIME) : (BY[s.source] || '') + when(s.marked_at || s.started_at, TIME))), el('span.st' + (s.asked_at ? '.pend' : s.present ? '' : '.no'), el('i'), s.asked_at ? 'Waiting' : s.present ? 'Present' : 'Absent'))) : [el('p.mut', { style: 'padding:.8rem 0' }, 'No sessions yet.')])); } catch (x) { if (shut || mine !== turn || quiet === true) return; if (x.status === 401) return location.replace('/'); box.replaceChildren(el('p.mut', { style: 'padding:.8rem 0' }, x.message), el('button.btn.soft', { style: 'margin-bottom:.8rem', onclick: fill }, 'Try again')); } finally { ready(); } };
+    const head = c => detail.replaceChildren(el('div.top', el('button.link.back', { onclick: () => leave(MS) }, { svg: 'left' }, 'Attendance'), el('b', { 'aria-hidden': 'true' }, c.name)), el('h1', c.name), el('p.mut.prof', c.professor), ...[c.held && el('div.sum', el('b.num.' + tone(c), Math.round(100 * c.present / c.held) + '%'), el('span.mut', `${c.present} of ${c.held} sessions${c.waiting ? `, ${c.waiting} waiting` : ''}`)), (perfect(c) || brief(c)) && el('p.mut.goal', tell(c))].filter(Boolean), box);
+    head(c); push(() => { shut = true; reading = null; }); reading = l => { const now = l.find(x => x.id === c.id); if (now) { head(now); fill(true); } }; fill();
   }
   // The invitation to install. It can be put off for a week.
   const invite = (again, more) => el('div.panel.card', { style: 'margin-top:1rem' }, el('b', Install.title), el('p.mut', { style: 'margin:.3rem 0 .8rem' }, Install.why), el('div.acts', { style: 'margin:0;justify-content:flex-start;gap:1.2rem' }, el('button.btn', { onclick: async () => { if (await Install.now()) again(); } }, 'Install'), more));
