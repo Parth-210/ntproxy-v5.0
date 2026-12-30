@@ -12,10 +12,10 @@
   <div id="qr-box"><div><canvas id="qr" role="img" aria-label="QR code to mark attendance"></canvas><div id="qr-msg" hidden><p></p><button class="btn">Open for 5 more minutes</button><small role="timer"></small></div></div></div>
   <div class="side">
     <div class="head"><div class="title"><b id="l-class"></b><button type="button" id="l-name" aria-label="Rename session"></button></div><button class="btn soft" id="end"></button></div>
-    <div class="tiles"><div class="tile"><strong id="n" class="num">0</strong><span>of <span id="of"></span> present</span><div class="meter"><i id="fill"></i></div></div>
+    <div class="tiles"><div class="tile"><strong id="n" class="num">0</strong><span id="here"></span><div class="meter"><i id="fill"></i></div></div>
       <div class="tile" id="clock"><i class="heat"></i><strong id="left" class="num"></strong><span id="left-say">left to scan</span><button class="btn soft" id="more" hidden>+5 min</button><div class="meter"><i id="run"></i></div></div></div>
     <div class="low"><div class="find"><label for="type" id="s-ic"></label><input id="type" class="num" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Type a roll number" aria-label="Roll number"></div>
-      <div id="out"><div id="pick" aria-live="polite"></div><div id="queue" role="group" aria-label="Students who could not scan, the longest waiting first" hidden></div><div id="miss" role="group" aria-label="Unmarked students in roll number order"></div><div id="bye" role="timer" hidden></div></div><button id="back" type="button" disabled></button><div id="ask" role="dialog" hidden></div></div>
+      <div id="out"><div id="pick" aria-live="polite"></div><div id="queue" role="group" aria-label="Students who could not scan, the longest waiting first" hidden></div><div id="miss" role="group" aria-label="Unmarked students in roll number order"></div><div id="join" hidden><i></i><p>Everyone who scans joins this class</p><button type="button" class="btn soft">Wrong class?</button></div><div id="bye" role="timer" hidden></div></div><button id="back" type="button" disabled></button><div id="ask" role="dialog" hidden></div></div>
     <div id="tools"><button class="icon" id="full" aria-label="Full screen"></button><button class="icon" data-theme-switch></button></div>
   </div></section>
 <section id="p-ended" class="lock" hidden><main><div class="done" id="tick"></div><h1 id="e-what"></h1><p id="e-n"></p><p class="sub num" id="e-out" role="timer"></p><div id="e-acts" hidden></div></main></section>

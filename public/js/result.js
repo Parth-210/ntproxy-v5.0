@@ -8,6 +8,7 @@ const Result = (() => {
     refused: ['no', 'x', 'Your request was not approved', 'Were you in class? Speak to your professor.'],
     closed: ['no', 'x', 'This session is closed', 'Your professor can still mark you by hand.'],
     late: ['no', 'x', 'That took too long', 'Scan the QR code on the screen again.'],
+    gone: ['again', 'scan', 'That session was cancelled', 'Still in class? Scan the QR code on the screen.'],
     old: ['no', 'x', 'That code has changed', 'Scan the QR code that is on the screen now.']
   };
   // Confetti bursts out of the tick, only for a scan that has just been counted. It draws on its own layer and removes itself.
@@ -25,7 +26,7 @@ const Result = (() => {
   // Perfect attendance: every session so far, from the first one. The student's list may arrive a moment after the result.
   const perfect = c => c.held > 0 && c.present === c.held;
   const show = (into, r, more, classes) => {
-    const [kind, ic, title, own] = T[r.result] || T.closed, sub = r.ask ? 'Stay seated. Ask to be added, and you can be marked present for this session too.' : own; if (['not-listed', 'closed', 'late'].includes(r.result)) NT.note(`${title}${r.class ? ': ' + r.class : ''}`); navigator.vibrate?.(r.result === 'present' ? [40, 70, 90] : kind === 'ok' ? 40 : 260); // two taps, one tap, or one long buzz
+    const [kind, ic, title, own] = T[r.result] || T.closed, sub = r.ask ? 'Stay seated. Ask to be added, and you can be marked present for this session too.' : r.joined && r.result === 'present' ? `You joined ${r.class}` : own; if (['not-listed', 'closed', 'late', 'gone'].includes(r.result)) NT.note(`${title}${r.class ? ': ' + r.class : ''}`); navigator.vibrate?.(r.result === 'present' ? [40, 70, 90] : kind === 'no' ? 260 : 40); // two taps, one tap, or one long buzz
     into.classList.remove('fresh'); void into.offsetWidth; into.classList.add('fresh', 'landed'); into.replaceChildren(el(`span.badge.${kind}`, { svg: ic }), el('h1', title), ...[sub && el('p.sub', sub), r.class && el('div.panel.facts', [['Class', r.class], ['Professor', r.professor], r.name && ['Student', `${r.name}, ${r.roll}`], r.at && ['Time', NT.when(r.at)]].filter(Boolean).map(([k, v]) => el('div', el('span.mut', k), el('b', v)))), more].flat().filter(Boolean)); if (r.result === 'present') setTimeout(confetti, into.closest('.drawn') ? 700 : 280, into.querySelector('.badge'));
     const h = into.querySelector('h1'); if (classes) classes.then(l => { const c = l.find(c => c.id === r.room); if (c && perfect(c) && h.isConnected) h.after(el('p.run.star', { svg: 'star' }, `Perfect so far, ${c.present} of ${c.held}`)); }, () => {});
   };

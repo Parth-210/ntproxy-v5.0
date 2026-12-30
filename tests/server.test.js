@@ -18,7 +18,7 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
   const db = require('../lib/db'), { build } = require('../server'), qr = require('../lib/qr'), Phone = require('./phone'), codes = require('../lib/mail').capture();
   db.connect(url);
   await db.q('DROP SCHEMA public CASCADE'); await db.q('CREATE SCHEMA public'); await db.q(fs.readFileSync(path.join(__dirname, '../schema.sql'), 'utf8'));
-  await db.q('DROP TABLE report_images, reports, admin_log, mark_requests'); await db.q('ALTER TABLE professors DROP COLUMN seen_at'); await db.q('ALTER TABLE students DROP COLUMN tester'); for (let i = 0; i < 2; i++) await require('../lib/upgrade')(); // the live database got this table later, and every start asks again
+  await db.q('DROP TABLE report_images, reports, admin_log, mark_requests'); await db.q('ALTER TABLE professors DROP COLUMN seen_at'); await db.q('ALTER TABLE students DROP COLUMN tester'); await db.q('ALTER TABLE classrooms DROP COLUMN by_scan; ALTER TABLE roster DROP COLUMN joined_in, DROP COLUMN missed; ALTER TABLE sessions DROP COLUMN joins, DROP COLUMN took_out'); for (let i = 0; i < 2; i++) await require('../lib/upgrade')(); // the live database got this table later, and every start asks again
   const N = 200, rolls = Array.from({ length: N }, (_, i) => 'UI24CS' + String(i + 1).padStart(3, '0')), mail = r => r.toLowerCase() + '@iiitsurat.ac.in';
   await db.q('INSERT INTO students (roll, name, email) SELECT x, $2 || x, lower(x) || $3 FROM unnest($1::text[]) x', [rolls, 'Student ', '@iiitsurat.ac.in']);
   await db.q(`INSERT INTO students (roll, name, email) VALUES ('UI24EC001','New Person','ui24ec001@iiitsurat.ac.in')`);
@@ -288,6 +288,66 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     await ok(go('/requests/' + f.id, { approve: true })); assert.deepEqual(await mark(far.roll), { present: true, source: 'professor' }); assert.deepEqual((await asks()).map(k => k.id), [w.id]); assert.ok((await ok(prof('/classrooms/' + c.id))).students.some(s => s.roll === far.roll));
     await ok(prof(`/sessions/${again}/end`, {})); assert.notEqual((await go('/requests/' + w.id, { approve: true })).status, 200, 'not once it has ended'); assert.equal((await mark(d.roll)).present, false); await ok(prof('/requests/' + w.id, { approve: true })); assert.equal((await mark(d.roll)).present, true);
     await ok(prof(R + '/remove', { rolls: [out.roll, far.roll] })); await db.q('DELETE FROM sessions WHERE id = ANY($1)', [[session, again]]); await db.q('DELETE FROM admin_log');
+  });
+  /* The cases of a class that has no list yet, a class that gets students late, and the wrong class on the screen */
+  const X = { 'x-nt-screen': 'projector' }, klass = async (name, list = []) => (await ok(prof('/classrooms', { name, students: list.map(p => p.roll) }))).id, info = async c => ok(prof('/classrooms/' + c)), begin = async c => (await ok(prof(`/classrooms/${c}/start`, {}))).session, stop = s => ok(prof(`/sessions/${s}/end`, {})),
+    came = async (c, p) => { const s = (await info(c)).students.find(x => x.roll === p.roll); return s ? `${s.present} of ${s.held}` : 'not in the class'; }, all = (l, s) => Promise.all(l.map(p => ok(p.b('/scan', scan(s))))), wipe = async (...l) => { for (const c of l) { await db.q('DELETE FROM sessions WHERE classroom_id = $1', [c]); await db.q('DELETE FROM classrooms WHERE id = $1', [c]); } await db.q('DELETE FROM admin_log'); };
+  // Asks for one student who isn't on the list, and has it approved by whoever is given.
+  const asking = async (p, s) => { const r = await ok(p.b('/scan', scan(s))); assert.equal(r.result, 'not-listed'); return ok(p.b('/my/request', { why: 'list', ask: r.ask })); };
+  await t.test('an empty class fills by scanning its first session, and only if its professor chose that', async () => {
+    const [os, plain] = [await klass('Operating Systems'), await klass('Compilers')], first = people.slice(0, 96), fresh = people.slice(96, 100);
+    assert.equal((await prof(`/classrooms/${plain}/start`, {})).status, 400, 'any other empty class stays shut'); assert.equal((await prof(`/classrooms/${os}/start`, {})).status, 400);
+    assert.equal((await other('/classrooms/' + os, { by_scan: true }, 'PATCH')).status, 404); await ok(prof('/classrooms/' + os, { by_scan: true }, 'PATCH')); assert.equal((await ok(prof('/classrooms'))).find(c => c.id === os).by_scan, true);
+    // Day 1. 96 scan at once, twice each: everyone joins once, and is present.
+    const one = await begin(os), got = await all([...first, ...first], one), look = await ok(prof('/sessions/' + one)); assert.ok(got.every(r => /present|already/.test(r.result))); assert.ok(first.every(p => got.some(r => r.roll === p.roll && r.joined && r.class === 'Operating Systems' && r.professor === 'Prof One')));
+    assert.deepEqual([look.joins, look.joined, look.students.length, look.marks.length], [true, 96, 96, 96]); assert.equal((await info(os)).students.length, 96); assert.ok((await ok(first[0].b('/my/classes'))).some(c => c.name === 'Operating Systems' && c.present === 1));
+    await stop(one); assert.equal((await fresh[0].b('/scan', scan(one))).data.result, 'closed'); assert.equal(await came(os, first[5]), '1 of 1');
+    // Day 2. Only 4 scan: the other 92 are absent. Someone new is not let in by scanning any more, and an approved request counts day 1 as absent.
+    const two = await begin(os); assert.equal((await ok(prof('/sessions/' + two))).joins, false); assert.ok((await all(first.slice(0, 4), two)).every(r => r.result === 'present' && !r.joined));
+    for (const p of fresh) await ok(prof('/requests/' + (await asking(p, two)).id, { approve: true })); await stop(two);
+    assert.deepEqual([await came(os, first[0]), await came(os, first[4]), await came(os, fresh[0])], ['2 of 2', '1 of 2', '1 of 2']); const day = (await info(os)).sessions[0]; assert.deepEqual([day.present, day.total], [8, 100]);
+    await wipe(os, plain);
+  });
+  await t.test('someone who joins late has the sessions held before as absent, unless the professor says no', async () => {
+    const list = people.slice(0, 9), [extra, late, moved, twice, sheet] = people.slice(10, 15), c = await klass('Networks', list), R = `/classrooms/${c}/students`, days = [];
+    // A list of 90 with 5 more in the room: approved on day 1, there is nothing they missed.
+    days.push(await begin(c)); await all(list, days[0]); await ok(prof('/requests/' + (await asking(extra, days[0])).id, { approve: true })); await stop(days[0]); assert.equal(await came(c, extra), '1 of 1');
+    for (let i = 1; i < 5; i++) { days.push(await begin(c)); await all(list.slice(0, 3), days[i]); await stop(days[i]); } await ok(prof(`/sessions/${days[4]}/counts`, { counts: false })); // an archived one was missed by nobody
+    assert.equal((await ok(prof(R, { rolls: [late.roll] }))).added, 1); assert.equal(await came(c, late), '0 of 4'); assert.equal((await ok(prof(R, { rolls: [moved.roll], missed: false }))).added, 1); assert.equal(await came(c, moved), '0 of 0');
+    // The professor can still say they were there. Leaving the class takes back only what joining had added.
+    await ok(prof(`/sessions/${days[1]}/marks`, { marks: [{ id: randomUUID(), roll: late.roll, present: true }] })); assert.equal(await came(c, late), '1 of 4'); const rows = async p => (await db.one('SELECT count(*)::int AS n FROM attendance a JOIN sessions s ON s.id = a.session_id WHERE s.classroom_id = $1 AND a.roll = $2', [c, p.roll])).n;
+    await ok(prof(R + '/' + late.roll, undefined, 'DELETE')); assert.equal(await rows(late), 1); assert.equal(await rows(list[0]), 5); await ok(prof(R, { rolls: [late.roll] })); assert.equal(await came(c, late), '1 of 4', 'and coming back finds it again');
+    await ok(prof(R, { rolls: [twice.roll] })); await ok(prof(R + '/remove', { rolls: [twice.roll] })); assert.equal(await rows(twice), 0);
+    // A new upload works the same way, for those it adds and those it leaves out.
+    const next = [...list.slice(1), extra, late, sheet].map(p => p.roll); assert.deepEqual(await ok(prof(R, { students: next }, 'PUT')), { added: 1, removed: 2 }); assert.equal(await came(c, sheet), '0 of 4'); assert.equal(await rows(list[0]), 5); assert.equal(await came(c, list[1]), '4 of 4');
+    // One that is waiting in an older session joins there, and missed the others.
+    const w = await begin(c), k = await asking(moved, w); await stop(w); await ok(admin('/requests/' + k.id, { approve: true })); assert.equal(await came(c, moved), '1 of 5'); assert.equal(await came(c, sheet), '0 of 5'); await wipe(c);
+  });
+  await t.test('the wrong class on the screen is switched without a new login, and nobody stays in it', async () => {
+    const list = people.slice(0, 5), room = people.slice(20, 30), right = await klass('Right class', room), wrong = await klass('Wrong class', list), empty = await klass('Empty class'), pc = browser('Windows NT'), go = (p, body) => pc(p, body, body ? 'POST' : 'GET', X), run = async c => (await ok(go(`/classrooms/${c}/start`, {}))).session; await ok(prof('/classrooms/' + empty, { by_scan: true }, 'PATCH'));
+    await db.q("DELETE FROM logins WHERE kind = 'projector'"); await ok(go('/projector', { password: 'green mango 43' }));
+    // Ten who aren't on the list scan, and six of them ask. The screen hears of it at once.
+    const one = await run(wrong), asks = await Promise.all(room.slice(0, 6).map(p => asking(p, one))); await all(room, one); const live = await ok(go(`/sessions/${one}/live?from=9e15`)); assert.deepEqual([live.strangers, live.asks.length, live.marks.length], [10, 6, 0]);
+    assert.equal((await other(`/sessions/${one}/switch`, {})).status, 404); assert.equal((await room[0].b(`/sessions/${one}/switch`, {})).status, 403); assert.deepEqual(await ok(go(`/sessions/${one}/switch`, {})), { out: 0 });
+    // The same screen goes on. The students are told to scan again, and nobody can be added to the wrong class any more.
+    const two = await run(right); assert.ok((await all(room, two)).every(r => r.result === 'present')); assert.equal((await room[0].b('/scan', scan(one))).data.result, 'closed'); assert.equal((await ok(room[0].b('/my/request'))).request.state, 'gone'); assert.equal((await go(`/sessions/${one}`)).status, 404);
+    assert.equal((await prof('/requests/' + asks[0].id, { approve: true })).status, 409); assert.equal((await ok(prof('/overview'))).asks.length, 0); const gone = await info(wrong); assert.deepEqual([gone.students.length, gone.sessions.length, gone.sessions[0].archived, gone.sessions[0].counted], [5, 1, true, false]);
+    assert.ok(!(await ok(prof('/overview'))).sessions.some(x => x.id === one), 'Home leaves it out'); assert.equal((await ok(prof('/classrooms'))).find(x => x.id === wrong).last, null, 'and so does the class list on the screen'); await ok(go(`/sessions/${two}/end`, {})); assert.equal((await go(`/sessions/${two}/switch`, {})).status, 404);
+    // The empty class: all ten joined it. Switching takes all of them out again, also one whose scan arrives at that very moment.
+    await ok(go('/projector', { password: 'green mango 43' })); const three = await run(empty); assert.ok((await all(room.slice(0, 9), three)).every(r => r.joined)); const [last, sw] = await Promise.all([room[9].b('/scan', scan(three)), go(`/sessions/${three}/switch`, {})]); assert.equal(sw.status, 200); assert.ok([200, 401].includes(last.status) && /present|closed/.test(last.data.result)); assert.ok([9, 10].includes(sw.data.out));
+    const after = await info(empty); assert.deepEqual([after.students.length, after.by_scan, after.sessions[0].archived], [0, true, true]); assert.ok(!(await ok(room[0].b('/my/classes'))).some(c => c.name === 'Empty class')); assert.equal((await ok(room[0].b('/scan', scan(three)))).result, 'closed');
+    // It is still a class that fills by scanning. Opened with nobody there, it leaves nothing behind.
+    const four = await run(empty); assert.equal((await ok(go('/sessions/' + four))).joins, true); await ok(go(`/sessions/${four}/switch`, {})); assert.equal((await info(empty)).sessions.length, 1);
+    // Asking only after the class was switched is answered the same way as having asked before.
+    const five = await run(wrong), late = await ok(room[0].b('/scan', scan(five))); assert.equal(late.result, 'not-listed'); await ok(go(`/sessions/${five}/switch`, {})); assert.equal((await ok(room[0].b('/my/request', { why: 'list', ask: late.ask }))).state, 'gone'); await wipe(right, wrong, empty); await db.q("DELETE FROM logins WHERE kind = 'projector'");
+  });
+  await t.test('archiving a session can take along whoever joined in it, and restoring brings them back', async () => {
+    const [early, group] = [people[40], people.slice(41, 53)], c = await klass('Found out later'), s0 = { counts: false, out: true }; await ok(prof('/classrooms/' + c, { by_scan: true }, 'PATCH')); const s = await begin(c); await all(group, s); assert.equal((await prof(`/sessions/${s}/counts`, s0)).status, 409, 'not while it runs'); await stop(s); assert.equal((await ok(prof('/sessions/' + s))).alone, true);
+    assert.deepEqual(await ok(prof(`/sessions/${s}/counts`, { counts: false })), { ok: true, out: 0 }); assert.equal((await info(c)).students.length, 12, 'without asking for it, they stay'); await ok(prof(`/sessions/${s}/counts`, { counts: true }));
+    assert.equal((await ok(prof(`/sessions/${s}/counts`, s0))).out, 12); const x = await ok(prof('/sessions/' + s)); assert.deepEqual([x.counts, x.took_out, x.joined, x.marks.length], [false, 12, 0, 12]); assert.equal((await info(c)).students.length, 0);
+    // Meanwhile the real class met, with one of them in it.
+    const t2 = await begin(c); await all([early, group[0]], t2); await stop(t2); assert.deepEqual((await ok(prof('/overview'))).sessions.filter(x => x.classroom === c).map(x => [x.id, x.nth]), [[t2, 2]], 'only the one that counts, still as Session 2'); assert.equal((await ok(prof('/sessions/' + s))).alone, false); assert.equal((await ok(prof(`/sessions/${s}/counts`, { counts: true }))).back, 11); assert.deepEqual([(await info(c)).students.length, await came(c, group[1]), await came(c, group[0]), await came(c, early)], [13, '1 of 2', '2 of 2', '1 of 1']);
+    assert.deepEqual([...new Set((await ok(prof(`/sessions/${s}/history`))).filter(h => !h.roll).map(h => h.counts))], [true, false]); assert.equal((await ok(admin(`/sessions/${s}/counts`, { ...s0, reason: 'Wrong class' }))).out, 11, 'whoever joined again on another day stays'); assert.equal((await info(c)).students.length, 2); assert.match((await db.one("SELECT detail FROM admin_log WHERE what = 'Removed from class' ORDER BY id DESC LIMIT 1")).detail, /^11 who joined on /); await wipe(c);
   });
   await t.test('scanning is open for 10 minutes, and adding 5 many times at once adds it once', async () => {
     const c = (await ok(prof('/classrooms'))).find(x => x.name === 'Maths'), { session } = await ok(prof(`/classrooms/${c.id}/start`, {}));

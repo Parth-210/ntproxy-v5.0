@@ -23,6 +23,7 @@
     if (p.endsWith('/live')) { const now = Date.now(), first = Math.floor(now / 1500), from = Math.max(first, +(/from=(\d+)/.exec(u) || [])[1] || 0), codes = []; for (let n = from; n <= first + 20; n++) codes.push({ n, in: n * 1500 - now, ...D.qr[n % D.qr.length] }); return say({ now, ended: false, marks: all(), size: D.students.length, asks: told && !marks.has(asker) ? [{ id: 1, roll: asker, name: D.students[D.absent[0]].name, why: 'camera', unlisted: false }] : [], closes_in: Math.max(0, began + 6e5 - now), codes }); }
     if (p.endsWith('/marks')) { for (const m of b.marks) { if (m.undoes) marks.delete(m.roll); else marks.set(m.roll, { p: m.present, by: 'p' }); } for (const m of b.marks) if (!m.undoes) tell(m.roll === asker ? 'answered' : 'marked'); return say({ marks: all(), missing: [] }); }
     if (p.endsWith('/end')) { live = false; const l = all(); inn = false; tell('ended'); return say({ total: D.students.length, present: l.filter(m => m[1]).length }); }
+    if (p.endsWith('/switch')) { live = false; marks.clear(); tell('again'); return say({ out: 0 }); }
     if (p.endsWith('/everyone')) return say({ error: 'Not in the practice. Mark one student by hand instead.' }, 400);
     if (p === '/logout') { inn = false; return say({ ok: true }); }
     if (p === '/sessions/' + id) return say({ id, name: null, nth: 1, class: D.name, students: D.students, marks: all(), started_at: new Date(began).toISOString(), ended_at: null });

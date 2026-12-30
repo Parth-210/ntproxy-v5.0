@@ -1,5 +1,5 @@
-// Adding students to a classroom: from an Excel or CSV file that is checked against the college list,
-// or by picking from the college list by batch, range or name.
+// Adding students to a classroom: from an Excel or CSV file that is checked against the college list, by picking from the
+// college list by batch, range or name, or, while the class is empty, by letting them join when they scan.
 const Enroll = (() => {
   const { api, el, toast, ask } = NT, many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
@@ -52,13 +52,17 @@ const Enroll = (() => {
 
   async function open(c) {
     let how = 'csv', step = 1, got = null, drop = false, sheets = null; const picked = new Set(); let college = null;
-    const box = el('div.enroll'), err = el('p.err', { role: 'alert' }), here = new Set(c.students.map(s => s.roll));
-    const seg = el('div.seg', { role: 'group', 'aria-label': 'How to add students' }, [['csv', 'Upload a file'], ['list', 'Pick from college list']].map(([v, t]) => el('button', { type: 'button', onclick: () => { how = v; step = 1; paint(); } }, t)));
+    const box = el('div.enroll'), err = el('p.err', { role: 'alert' }), here = new Set(c.students.map(s => s.roll)), ways = [['csv', 'Upload a file'], ['list', 'Pick from college list', 'College list'], ...(here.size ? [] : [['scan', 'Students join by scanning', 'By scanning']])];
+    const seg = el('div.seg', { role: 'group', 'aria-label': 'How to add students' }, ways.map(([v, t, short]) => el('button', { type: 'button', onclick: () => { how = v; step = 1; paint(); } }, (ways.length > 2 && matchMedia('(max-width:560px)').matches && short) || t)));
     const go = () => box.closest('dialog').querySelector('[type=submit]'), backBtn = () => box.closest('dialog').querySelector('.acts button');
     const label = (t, on) => { const b = go(); b.textContent = t; b.disabled = !on; };
     const cols = [{ h: 'Roll number', v: s => s.roll, s: s => s.roll }, { h: 'Name', v: s => s.name, s: s => s.name }, { h: 'Batch', v: s => el('span.mut', s.batch || ''), s: s => s.batch, c: 'opt-col' }];
     const review = list => NT.table({ rows: list, find: s => s.roll + s.name, cols }).body;
     const num = (n, t, k) => el('div' + (k ? '.' + k : ''), el('b.num', n), el('span', t));
+    // Whoever joins late missed what was held before, unless they could not have been there.
+    const held = Array.isArray(c.sessions) ? c.sessions.filter(s => s.counted).length : c.sessions || 0; let missed = true;
+    const late = n => { if (!held || !n) return ''; const yes = el('div.seg', { role: 'group', 'aria-label': 'Count as absent' }), draw = () => yes.replaceChildren(...[[true, 'Yes'], [false, 'No']].map(([v, t]) => el('button', { type: 'button', 'aria-pressed': String(v === missed), onclick: () => { missed = v; draw(); yes.children[v ? 0 : 1].focus(); } }, t))); draw();
+      return el('div.late', el('p', el('b', `${held === 1 ? '1 session was' : held + ' sessions were'} already held. Count ${n === 1 ? 'this student' : 'them'} as absent?`), el('span', 'Choose No only for new admissions or a changed elective.')), yes); };
 
     function csv() {
       if (got) {
@@ -69,7 +73,7 @@ const Enroll = (() => {
         box.replaceChildren(seg, el('div.file', el('span', { svg: 'down' }), el('b', got.file), el('span.grow'), el('button.link', { type: 'button', onclick: () => { sheets = got.sheets; got = null; drop = false; paint(); } }, got.sheets ? 'Change' : 'Choose another file')),
           el('div.tally', num(add.length, 'Ready to add', 'yes'), num(was, 'Already here'), num(got.unknown.length, 'Not on college list', got.unknown.length ? 'bad' : ''), num(got.problems.length, 'Rows with problems', got.problems.length ? 'bad' : '')),
           bad.length ? el('details.bad', el('summary', `${many(bad.length, 'row')} will be left out`), el('ul', bad.slice(0, 200).map(b => el('li', el('b', b.v), ' ', b.why))), got.unknown.length ? el('p', 'Check these roll numbers.') : '') : '',
-          ...(add.length ? review(add) : []), gone.length ? el('label.check', sweep, el('span', `Also remove the ${many(gone.length, 'student')} here who ${gone.length === 1 ? 'is' : 'are'} not in this file`)) : '', err); return done();
+          ...(add.length ? review(add) : []), late(add.length), gone.length ? el('label.check', sweep, el('span', `Also remove the ${many(gone.length, 'student')} here who ${gone.length === 1 ? 'is' : 'are'} not in this file`)) : '', err); return done();
       }
       const area = dropper(matchMedia('(max-width:860px)').matches ? 'Choose your class list' : 'Drop your class list here', 'Use the student sheet you get for this subject. Every roll number is checked against the college list before anything is added.', async (text, name, all) => { got = { ...(await api('/class-list/check', { body: { csv: text } })), file: name, sheets: all }; paint(); }, err, sheets);
       box.replaceChildren(seg, el('p.best', BEST), area, howTo(), err); label('Add students', false);
@@ -84,7 +88,7 @@ const Enroll = (() => {
       }
       if (step === 2) {
         const l = college.filter(s => picked.has(s.roll)); backBtn().textContent = 'Back';
-        box.replaceChildren(el('p.mut', `Check the names, then add ${l.length === 1 ? 'this student' : `these ${l.length} students`} to ${c.name}.`), ...review(l), err); return label(`Add ${many(l.length, 'student')}`, true);
+        box.replaceChildren(el('p.mut', `Check the names, then add ${l.length === 1 ? 'this student' : `these ${l.length} students`} to ${c.name}.`), ...review(l), late(l.length), err); return label(`Add ${many(l.length, 'student')}`, true);
       }
       const batches = [...new Set(college.map(s => s.batch).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
       const parts = [...new Set(college.map(s => section(s.roll)).filter(Boolean))].sort().map(x => 'Section ' + x), fits = s => !batch || s.batch === batch || 'Section ' + section(s.roll) === batch, options = l => l.map(b => el('option', { value: b, selected: b === batch }, b));
@@ -99,15 +103,20 @@ const Enroll = (() => {
       t.filter(fits); t.search.addEventListener('input', () => some());
       box.replaceChildren(seg, el('div.pickbar', t.search, sel, el('span.rangebox', from, rb)), el('div.selbar', n, clear, el('span.grow'), all), ...t.body, err); some();
     }
-    function paint() { err.textContent = ''; seg.childNodes.forEach((b, i) => b.setAttribute('aria-pressed', String(how === ['csv', 'list'][i]))); backBtn().textContent = 'Cancel'; how === 'csv' ? csv() : list(); }
+    // No list at all. It is theirs to choose, and never happens by itself.
+    function scan() {
+      box.replaceChildren(seg, el('div.byscan', el('span.badge', { svg: 'scan' }), el('b', 'Everyone who scans the first session joins'), el('p.mut', 'After that, anyone new has to ask, and you decide.')), err); label('Use this', true);
+    }
+    function paint() { err.textContent = ''; seg.childNodes.forEach((b, i) => b.setAttribute('aria-pressed', String(how === ways[i][0]))); backBtn().textContent = 'Cancel'; ({ csv, list, scan })[how](); }
 
     const asking = ask('Add students', box, [{ text: 'Cancel', kind: 'soft', run: () => { if (step === 2) { step = 1; paint(); return false; } return null; } }, { text: 'Add students', run: async () => {
+      if (how === 'scan') { await api('/classrooms/' + c.id, { method: 'PATCH', body: { by_scan: true } }); return { scan: true }; }
       if (how === 'list' && step === 1) { step = 2; setTimeout(paint); return false; }
       const rolls = how === 'list' ? [...picked] : got.students.map(s => s.roll);
-      return drop && how === 'csv' ? api(`/classrooms/${c.id}/students`, { method: 'PUT', body: { students: got.students } }) : api(`/classrooms/${c.id}/students`, { body: { rolls } });
+      return drop && how === 'csv' ? api(`/classrooms/${c.id}/students`, { method: 'PUT', body: { students: got.students, missed } }) : api(`/classrooms/${c.id}/students`, { body: { rolls, missed } });
     } }], 'tall');
     paint(); const r = await asking;
-    if (r) toast(r.removed ? `${many(r.added, 'student')} added, ${r.removed} removed` : `${many(r.added, 'student')} added`);
+    if (r) toast(r.scan ? 'Students join by scanning' : r.removed ? `${many(r.added, 'student')} added, ${r.removed} removed` : `${many(r.added, 'student')} added`);
     return r;
   }
   return { open, range, howTo, dropper, BEST };

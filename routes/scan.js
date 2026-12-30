@@ -4,23 +4,25 @@ const { load, need, seal, unseal, cookies, setCookie } = require('../lib/auth');
 const { read } = require('../lib/qr');
 const { saveMarks, scanId, mine, classesOf, spare } = require('../lib/sessions');
 const { minAttendance } = require('../lib/config');
-const device = require('../lib/device'), asks = require('../lib/asks');
+const device = require('../lib/device'), asks = require('../lib/asks'), { scanIn } = require('../lib/roster');
 const r = require('express').Router();
 
-const lecture = id => one(`SELECT s.id, s.classroom_id, s.name, s.started_at, s.ended_at, s.qr_closes_at, c.name AS class_name, p.name AS professor FROM sessions s
+const lecture = id => one(`SELECT s.id, s.classroom_id, s.name, s.started_at, s.ended_at, s.qr_closes_at, s.joins, s.counts, c.name AS class_name, p.name AS professor FROM sessions s
   JOIN classrooms c ON c.id = s.classroom_id JOIN professors p ON p.id = c.professor_id WHERE s.id = $1`, [id]);
-// at is when the scan reached the server. A lecture that ended after that still counts it.
-const stillOpen = (s, at) => s && at <= +s.qr_closes_at && (!s.ended_at || at <= +s.ended_at);
+// at is when the scan reached the server. A lecture that ended after that still counts it, but not one that was taken back.
+const stillOpen = (s, at) => s && s.counts !== false && at <= +s.qr_closes_at && (!s.ended_at || at <= +s.ended_at);
 
 async function recordScan(session, student, at) {
   const s = await lecture(session);
   if (!stillOpen(s, at)) return { result: 'closed' };
   const show = { class: s.class_name, professor: s.professor, session: s.id, room: s.classroom_id };
   const before = await one('SELECT present, source, marked_at FROM attendance WHERE session_id = $1 AND roll = $2', [s.id, student.roll]);
-  if (!before) return { result: 'not-listed', ...show, ask: seal('ask', { session: s.id, student: student.id, until: Date.now() + 3 * 3600e3 }) };
+  const joined = !before && s.joins; if (joined && !await scanIn(s.id, student.id)) return { result: 'closed' };
+  if (!before && !joined) { asks.strange(s.id, student.id); return { result: 'not-listed', ...show, ask: seal('ask', { session: s.id, student: student.id, until: Date.now() + 3 * 3600e3 }) }; }
   const [m] = await saveMarks(s.id, [{ id: scanId(s.id, student.roll), roll: student.roll, present: true }], { source: 'scan', id: student.id });
+  if (!m) return { result: 'closed' }; // taken back at this very moment
   const now = await one('SELECT name, present, source, marked_at FROM attendance WHERE session_id = $1 AND roll = $2', [s.id, student.roll]);
-  return { result: !m.present ? 'absent' : before.present ? 'already' : 'present', ...show, name: now.name, roll: student.roll, at: now.marked_at, by: now.source };
+  return { result: !m.present ? 'absent' : before?.present ? 'already' : 'present', ...show, joined: joined || undefined, name: now.name, roll: student.roll, at: now.marked_at, by: now.source };
 }
 
 r.post('/scan', h(async (req, res) => {
@@ -50,7 +52,8 @@ r.post('/my/request', need('student', 'setup'), h(async req => {
   if (!session && held) { const s = await lecture(held.session); if (s && (!s.ended_at || held.at <= +s.ended_at)) session = s.id; }
   const scanned = !!session;
   if (!session) session = (await one(`SELECT s.id FROM sessions s JOIN attendance a ON a.session_id = s.id AND a.roll = $1 WHERE s.ended_at IS NULL ORDER BY a.present, s.started_at DESC LIMIT 1`, [u.roll]))?.id;
-  if (!session || !await lecture(session)) fail(409, 'None of your classes is taking attendance right now.', 'none');
+  if (scanned && !await lecture(session)) return { state: 'gone' }; // the wrong class was on the screen, and nothing of it is kept
+  if (!session) fail(409, 'None of your classes is taking attendance right now.', 'none');
   await q('INSERT INTO mark_requests (student_id, session_id, why, scanned) VALUES ($1,$2,$3,$4) ON CONFLICT (session_id, student_id) DO UPDATE SET scanned = mark_requests.scanned OR excluded.scanned', [u.id, session, why, scanned]);
   return one(`${asks.SEE} WHERE k.student_id = $1 AND k.session_id = $2`, [u.id, session]);
 }));

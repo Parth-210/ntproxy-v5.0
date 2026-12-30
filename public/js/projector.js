@@ -80,9 +80,9 @@
   }
   let listed; function offered(rooms) {
     listed = JSON.stringify(rooms); const was = $('#rooms .on')?.dataset.id;
-    $('#rooms').replaceChildren(...rooms.map((c, i) => el('button.room', { type: 'button', 'data-id': c.id, disabled: !c.students, onclick: e => begin(c, e.currentTarget), onfocus: e => pick(e.currentTarget), 'data-live': c.live ? '' : null },
+    $('#rooms').replaceChildren(...rooms.map((c, i) => el('button.room', { type: 'button', 'data-id': c.id, disabled: !c.students && !c.by_scan, onclick: e => begin(c, e.currentTarget), onfocus: e => pick(e.currentTarget), 'data-live': c.live ? '' : null },
       i < 9 ? el('kbd', String(i + 1)) : el('i'), el('span.what', el('b', c.name), el('span', c.last ? 'Last session ' + NT.when(c.last, { weekday: 'short', day: 'numeric', month: 'short' }) : 'No sessions yet')),
-      c.live ? el('span.live', el('i.dot.on'), 'Running now') : el('span', c.students ? `${c.students} ${c.students === 1 ? 'student' : 'students'}` : 'No students yet'), el('span.go', { svg: 'right' }))));
+      c.live ? el('span.live', el('i.dot.on'), 'Running now') : el('span', c.students ? `${c.students} ${c.students === 1 ? 'student' : 'students'}` : c.by_scan ? 'Students join by scanning' : 'No students yet'), el('span.go', { svg: 'right' }))));
     if (!rooms.length) $('#rooms').append(el('p.mut', 'No classrooms yet. Create one on your own computer or phone, then come back.'));
     $('#room-keys').replaceChildren(); const first = was && ready().find(b => b.dataset.id === was) || $('#rooms [data-live]') || ready()[0]; first?.focus(); first?.scrollIntoView({ block: 'nearest' });
   }
@@ -106,14 +106,20 @@
   });
   // The Enter that sent the password must never also start a class, and two presses must never start two.
   async function begin(c, b) {
-    if (starting || performance.now() - shownAt < 500) return; starting = true; full(true); const free = NT.spin(b);
+    if (starting || performance.now() - shownAt < 500) return; starting = true; const at = performance.now();
+    // Its first session makes the class list, so that is said before anyone can scan.
+    if (!c.students && !c.live) {
+      const sure = NT.ask(`${c.name} is empty`, 'Everyone who scans will join it.', [{ text: 'Go back', kind: 'soft' }, { text: 'Start', run: () => performance.now() - at > 500 }]); document.querySelector('dialog[open] [type=submit]').focus();
+      if (!await sure) { starting = false; return b.focus(); }
+    }
+    full(true); const free = NT.spin(b);
     try { await open((await api(`/classrooms/${c.id}/start`, { method: 'POST' })).session); }
     catch (x) { if (x.status === 401) return leave('Please log in again.'); toast(x.message); free(); b.focus(); } finally { starting = false; }
   }
   // The login is back at once, also without internet. The server hears of it meanwhile, and the next login waits for that.
   const inside = v => { try { return v === undefined ? sessionStorage.getItem('nt-in') : v ? sessionStorage.setItem('nt-in', v) : sessionStorage.removeItem('nt-in'); } catch { return null; } };
   let leaving = null; const out = () => { inside(null); const p = leaving = api('/logout', { method: 'POST', timeout: 5000 }).catch(() => {}).then(() => { if (leaving === p) leaving = null; }); };
-  const leave = msg => { stop(); out(); code(msg); };
+  const leave = msg => { document.querySelector('dialog[open]')?.shut?.(); stop(); out(); code(msg); };
   $('#leave').onclick = () => leave();
 
   // Outside a class, 5 minutes without a key, a press or the mouse logs this computer out, and clears anything left typed.
@@ -136,7 +142,7 @@
     let waiting = []; try { const x = JSON.parse(saved(store(id))); if (Array.isArray(x)) waiting = x.filter(m => m?.id && m.roll && m.show); } catch {}
     L = { ...s, codes: [], next: 0, clock: [], off: null, closesAt: null, acked: 0, added: 0, offline: false, hold: 0, asked: new Map(), askers: [] };
     L.m = new Marking({ students: s.students, marks: s.marks, waiting, changed: draw });
-    $('#l-class').textContent = s.class; titled(L); $('#end').textContent = own ? 'End session' : 'End session & log out'; grow = true; awake(true);
+    $('#l-class').textContent = s.class; titled(L); filling(L); $('#end').textContent = own ? 'End session' : 'End session & log out'; grow = true; awake(true);
     document.title = `${s.class} attendance`; show('p-live'); $('#type').value = ''; $('#type').focus(); draw();
     const me = L;
     poll(me); frame(me);
@@ -173,10 +179,10 @@
       // The QR may stop early if someone closed it elsewhere, so this always replaces.
       if (added === l.added) l.closesAt = now + r.closes_in;
       heard(l, r.asks); if (r.ended && !l.m.queue.length) return finish(l);
-      if (r.size !== l.students.length) { const s = await api('/sessions/' + l.id); l.students = s.students; l.m = Object.assign(new Marking({ students: s.students, marks: s.marks, waiting: l.m.queue, changed: draw }), { text: l.m.text, popup: l.m.popup, line: l.m.line, recent: l.m.recent, undoable: l.m.undoable }); }
+      if (r.size !== l.students.length) { const s = await api('/sessions/' + l.id); l.students = s.students; r.marks = s.marks; /* the newer of the two answers */ l.joins = s.joins; filling(l); l.m = Object.assign(new Marking({ students: s.students, marks: s.marks, waiting: l.m.queue, changed: draw }), { text: l.m.text, popup: l.m.popup, line: l.m.line, recent: l.m.recent, undoable: l.m.undoable }); }
       // A reply that set off before a save finished is already out of date.
       if (began === l.acked) { l.m.setServer(r.marks); if (r.name !== undefined && !l.naming) rename(l, r.name, r.class); }
-      draw();
+      draw(); doubt(l, r.strangers);
     } catch (x) { if (l.dead) return; if (closed(x) && !l.ending) return gone(l, x); if (!closed(x)) { l.offline = true; wait = 2000; draw(); } }
     later(l, poll, wait);
   }
@@ -226,7 +232,7 @@
   // It closes by itself 5 seconds after nobody is left to mark, or 10 seconds after the time is up. Any key or press starts
   // the seconds again, so nobody is cut off while marking, and it waits for marks that are not saved yet.
   function closing(l, now, open) {
-    const done = l.left === 0 && !l.askers.length && l.students.length > 0 && !l.naming; if (!done) l.stay = false;
+    const done = !l.joins && l.left === 0 && !l.askers.length && l.students.length > 0 && !l.naming; if (!done) l.stay = false;
     const why = l.closesAt === null || l.ending || l.hold || l.offline || l.m.queue.length ? null : done && !l.stay ? 'done' : open ? null : 'time';
     if (why !== l.why || !l.due) { l.why = why; l.wait = why === 'done' ? 5000 : 10000; l.due = why && now + l.wait; }
     const s = why ? Math.max(1, Math.ceil((l.due - now) / 1000)) : 0, bye = $('#bye'); put(bye, 'hidden', why !== 'done'); if ($('#out').classList.contains('byes') !== (why === 'done')) $('#out').classList.toggle('byes');
@@ -269,7 +275,7 @@
     const q = l.askers, into = queue.lastChild; if (fedAsks !== l) { fedAsks = l; asks.clear(); into.replaceChildren(); queue.hidden = true; }
     const fresh = q.filter(k => !asks.has(k.roll)), gone = [...asks].filter(([r]) => !q.some(k => k.roll === r)), size = () => { if (!l.lots) into.querySelectorAll('h3').forEach(h => h.remove()); const n = into.children.length; queue.className = l.lots ? 'lots' + (l.askers.some(k => end(k.roll)[1].length > 2) ? ' wide' : '') : n < 3 ? 'names' : ''; queue.hidden = !n; };
     const stack = () => { const at = into.scrollTop; let was; into.replaceChildren(...l.askers.flatMap(k => { const a = end(k.roll)[0], e = asks.get(k.roll), h = a !== was && el('h3', was = a); return h ? [h, e] : [e]; })); into.scrollTop = at; size(); };
-    if (q.length) put(queue.querySelector('b'), 'textContent', `${q.length} couldn't scan`);
+    if (q.length) put(queue.querySelector('b'), 'textContent', `${q.length} ${q.every(k => k.unlisted) ? 'not on the class list' : "couldn't scan"}`);
     if (fresh.length) {
       const from = fresh.map(k => cells.get(k.roll)?.getBoundingClientRect());
       glide([...asks.values(), grid], () => { for (const k of fresh) { const e = request(k), next = q.slice(q.indexOf(k) + 1).map(x => asks.get(x.roll)).find(Boolean); asks.set(k.roll, e); if (next) next.before(e); else into.append(e); } if (l.lots) stack(); else size(); });
@@ -376,7 +382,7 @@
   let picked, clear; const SHOWN = 1000, HELD = 8000;
   function draw() {
     if (!L?.m) return; const l = L, m = l.m, t = T, p = m.popup, now = performance.now();
-    const total = m.students.length, on = m.count; NT.count($('#n'), on); put($('#of'), 'textContent', String(total)); $('#fill').style.transform = `scaleX(${total ? on / total : 0})`; refresh?.();
+    const total = m.students.length, on = m.count; NT.count($('#n'), on); put($('#here'), 'textContent', l.joins && on === total ? 'joined' : `of ${total} present`); $('#fill').style.transform = `scaleX(${total ? on / total : 0})`; refresh?.();
     if (t.value !== m.text) t.value = m.text;
     const w = m.queue.length; saved(store(l.id), w ? JSON.stringify(m.queue) : null); if (w) save(l);
     // Marks are kept on this computer until the internet is back, so only that needs saying.
@@ -393,7 +399,7 @@
     const since = p?.one ? p.since ??= now : said?.at; clearTimeout(clear);
     if (since != null) clear = setTimeout(() => { if (L !== l) return; if (p?.one && m.popup === p) m.escape(); else draw(); }, (p?.one ? HELD : SHOWN) + 5 - (now - since));
     l.askers = waiting(l); if (calling && !m.byRoll.has(calling) && !l.askers.some(k => k.roll === calling)) calling = null; requests(l); list(l);
-    if (pocket) put($('#by-hand'), 'textContent', l.askers.length ? `${l.askers.length} couldn't scan` : 'Mark by hand');
+    if (pocket) put($('#by-hand'), 'textContent', l.askers.length ? `${l.askers.length} couldn't scan` : l.joins ? 'Wrong class?' : 'Mark by hand'); $('.side').classList.toggle('some', left > 0);
     // Always in the same place, with the name it takes back. Its space is kept even while empty, so nothing above it moves.
     const u = m.undoable.at(-1), b = $('#back'), text = u ? u.all ? `all ${u.all.length}` : m.byRoll.get(u.roll)?.name || u.roll : ''; b.classList.toggle('on', !!u); put(b, 'disabled', !u); if (b.said !== text + u?.id) { b.said = text + u?.id; b.replaceChildren(el('kbd', 'Ctrl'), '+', el('kbd', 'Z'), el('b', 'Undo'), el('span', text)); if (u && !calm.matches) b.animate([{ opacity: 0, transform: 'translateY(.8rem)' }, {}], { duration: 200, easing: 'ease-out' }); }
     const wait = p ? [...m.line, typed].filter(Boolean).join(', ') : '', what = JSON.stringify([l.id, f.map(s => [s.roll, is(s.roll)]), p?.at, p?.text, typed, wait, calling, calling && m.of(calling), over, lost, left, l.askers.length, on === total, said && [said.roll, said.at, is(said.roll)]]);
@@ -406,7 +412,7 @@
       const at = $('#pick [aria-selected=true]'); at?.scrollIntoView({ block: 'nearest' }); if (at && !calm.matches) at.animate([{ transform: `translateY(${at === at.parentNode.firstChild ? '' : '-'}.9rem)`, opacity: .6 }, {}], { duration: 140, easing: 'ease-out' }); return;
     }
     const who = m.byRoll.get(calling) || l.asked.get(calling), add = calling && !m.byRoll.has(calling), by = calling && m.of(calling).by, pop = said && now - said.at < 50 ? '.pop' : '';
-    const choose = left ? [['↑ ↓', 'Choose', () => call(1)], el('button.quiet', { type: 'button', onclick: everyone }, 'Mark all present')] : [], under = !calling && over && !m.of(over).by && m.byRoll.get(over);
+    const choose = left ? [['↑ ↓', 'Choose', () => call(1)], !l.joins && el('button.quiet', { type: 'button', onclick: everyone }, 'Mark all present')] : [], under = !calling && over && !m.of(over).by && m.byRoll.get(over);
     const [top, ...hints] = p ? [el('div.r.big.ok' + (p.fresh && now - p.since < 50 ? '.pop' : ''), row(f[0], mark(true))), ['Backspace', 'Absent', () => m.choose(0, false)], ['Esc', 'Leave', () => m.escape()]]
       : f.length ? [el('div.r.big.hit', row(f[0], m.of(f[0].roll).by && mark(is(f[0].roll)))), ['Enter', 'Present', () => m.enter()]]
       : /\d/.test(typed) ? [none(typed)]
@@ -415,7 +421,7 @@
       : lost ? [none(lost)]
       : under ? [el('div.r.big.over', row(under)), ...choose]
       : said ? [el('div.r.big' + (is(said.roll) ? '.ok' : '.bad') + pop, row(said, mark(is(said.roll))))]
-      : [el('div.r.big.idle', el('b', l.askers.length && left === l.askers.filter(k => m.byRoll.has(k.roll)).length ? 'Everyone else is marked' : left ? `${left} unmarked` : on === total ? 'Everyone is present' : 'Everyone is marked')), ...choose];
+      : [el('div.r.big.idle', el('b', l.joins && !left ? '' : l.askers.length && left === l.askers.filter(k => m.byRoll.has(k.roll)).length ? 'Everyone else is marked' : left ? `${left} unmarked` : on === total ? 'Everyone is present' : 'Everyone is marked')), ...choose];
     $('#pick').replaceChildren(top, keys(...hints)); point();
   }
 
@@ -476,6 +482,26 @@
     hide(box, true); const asked = beside('Mark all present', n, form); refresh = () => { if (!l.left) return shut(); n.textContent = l.left === 1 ? 'Mark 1 present' : `Mark all ${l.left} present`; }; refresh(); box.focus(); await asked;
   }
 
+  /* The wrong class on the screen. The same computer goes on with the right one, and nobody stays in the wrong one. */
+  const filling = l => { $('.side').classList.toggle('joins', !!l.joins); $('#join').hidden = !l.joins; };
+  // Many who scan but aren't on this list, and almost nobody who is: then it asks by itself, once.
+  const doubt = (l, n = 0) => { if (l.joins || l.sure || shut || calling || l.m.busy || l.ending) return; const odd = Math.max(n, [...l.asked.values()].filter(k => k.open && k.unlisted).length); if (odd < 5 || l.m.count * 3 > odd) return; l.sure = true; wrong(l, true); };
+  async function wrong(l, many) {
+    const b = (text, v, soft = '') => el('button.btn' + soft, { type: 'button', onclick: () => shut(v) }, text), keep = b('Keep going', false, '.soft'), p = el('p');
+    // With nobody in it yet, there is nothing to lose and nothing to ask.
+    if (many || l.m.count) {
+      const asked = beside('Wrong class?', el('h1', 'Wrong class?'), p, el('div.acts', b('Switch class', true), keep));
+      refresh = () => { const n = l.joins ? l.m.students.length : l.m.count; p.textContent = l.joins ? `${n} joined ${l.class}. Switching takes them out again.` : many ? `Most of these students aren't in ${l.class}.` : `${n} ${n === 1 ? 'is' : 'are'} marked present in ${l.class}. This session will be archived.`; };
+      refresh(); keep.focus(); if (!await asked || l.dead) return;
+    }
+    const free = NT.spin($('#end')); l.ending = true;
+    try {
+      const { out: gone } = await api(`/sessions/${l.id}/switch`, { method: 'POST' }); saved(store(l.id), null); if (own) { stop(); return location.assign('/professor'); }
+      try { await choose(); } catch { return leave('Log in to choose the right class.'); } if (gone) toast(`${gone} ${gone === 1 ? 'student' : 'students'} taken out of ${l.class}`);
+    } catch (x) { if (!l.dead) toast(x.message); } finally { l.ending = false; free(); if (!l.dead) T.focus(); }
+  }
+  $('#join i').innerHTML = icon('people'); $('#join button').onclick = () => wrong(L); if (pocket) $('#by-hand').onclick = e => { if (L?.joins && !L.askers.length) { e.preventDefault(); wrong(L); } };
+
   /* The session's name, the same one the dashboard shows. Changing it opens beside the QR like every other question. */
   const rename = (l, name, room = l.class) => { if (l.name === name && l.class === room) return; l.name = name; l.class = room; document.title = `${room} attendance`; titled(l); };
   const titled = l => $('#l-name').replaceChildren(el('span', l.name || 'Session ' + l.nth), el('i', { svg: 'edit' }));
@@ -494,16 +520,15 @@
   $('#end').onclick = async () => {
     const l = L, why = l.m.busy;
     if (why) { toast(why === 'typing' ? 'Finish or clear the number you are typing first.' : 'Choose or skip the shared number first.'); return T.focus(); }
-    const none = !l.m.count && !l.m.queue.length && !l.m.server.size, p = el('p'), b = (text, v, soft = true) => el('button.btn' + (soft ? '.soft' : ''), { type: 'button', onclick: () => shut(v) }, text), keep = b('Keep going');
-    const asked = beside('End session', el('h1', 'End session?'), p, el('div.acts', b(own ? 'End session' : 'End & log out', 'end', false), none && b('Discard session', 'discard'), keep));
+    // Someone who opened the wrong class sees it early on. Later, or in a class that is filling, there is another place for it.
+    const none = !l.m.count && !l.m.queue.length && !l.m.server.size, early = l.off === null || performance.now() + l.off - new Date(l.started_at) < 5 * 60e3, p = el('p'), b = (text, v, soft = true) => el('button.btn' + (soft ? '.soft' : ''), { type: 'button', onclick: () => shut(v) }, text), keep = b('Keep going');
+    const asked = beside('End session', el('h1', 'End session?'), p, el('div.acts', b(own ? 'End session' : 'End & log out', 'end', false), !l.joins && (none || early) && b('Wrong class?', 'wrong'), keep));
     // Students can still scan while this is open, so the number keeps up.
-    refresh = () => { const n = l.m.students.length - l.m.count; p.textContent = none && n === l.m.students.length ? 'Nobody is marked, so it will not count for anyone.' : n ? `${n} will be marked absent.` : 'Everyone is present.'; if (l.askers.length) p.textContent += ` You can still answer the ${l.askers.length === 1 ? 'request' : l.askers.length + ' requests'} later, on your page.`; };
+    refresh = () => { const n = l.m.students.length - l.m.count; p.textContent = none && n === l.m.students.length ? 'Nobody is marked, so it will not count for anyone.' : n ? `${n} will be marked absent.` : l.joins ? `${l.m.count} joined, all present.` : 'Everyone is present.'; if (l.askers.length) p.textContent += ` You can still answer the ${l.askers.length === 1 ? 'request' : l.askers.length + ' requests'} later, on your page.`; };
     refresh(); keep.focus(); // so a stray Enter never ends a class
     const go = await asked;
     if (l.dead || !go) return;
-    if (go === 'end') return conclude(l);
-    const free = NT.spin($('#end')); l.ending = true;
-    try { await api('/sessions/' + l.id, { method: 'DELETE' }); if (own) { stop(); location.assign('/professor'); } else await leave(); } catch (x) { if (!l.dead) toast(x.message); } finally { l.ending = false; free(); }
+    return go === 'end' ? conclude(l) : wrong(l);
   };
   async function conclude(l) {
     if (l.dead || l.ending) return; l.ending = true; shut?.(); const free = NT.spin($('#end')), side = $('.side');
@@ -517,7 +542,7 @@
   // A classroom computer is logged out the moment the session ends. The result stays for 5 seconds, then the login is back.
   function finish(l, t) {
     if (l.dead) return; t = t || { total: l.students.length, present: l.m.count }; stop(); show('p-ended'); if (!own) out();
-    $('#e-what').replaceChildren(`${l.class}, `, el('span', NT.when(l.started_at, { weekday: 'short', day: 'numeric', month: 'short' }))); $('#e-n').textContent = t.present ? `${t.present} present, ${t.total - t.present} absent` : 'Nobody was present, so it does not count';
+    $('#e-what').replaceChildren(`${l.class}, `, el('span', NT.when(l.started_at, { weekday: 'short', day: 'numeric', month: 'short' }))); $('#e-n').textContent = l.joins && t.present && t.present === t.total ? `${t.present} joined, all present` : t.present ? `${t.present} present, ${t.total - t.present} absent` : 'Nobody was present, so it does not count';
     $('#e-acts').hidden = !own; $('#e-out').textContent = own ? '' : 'Logged out';
     if (own) $('#e-acts').replaceChildren(el('a.btn', { href: '/professor#lecture=' + l.id, onclick: () => full(false) }, 'See attendance')); else timer = setTimeout(code, 5000);
   }

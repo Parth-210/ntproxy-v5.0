@@ -12,7 +12,7 @@ const Request = (() => {
   const running = async () => (await api('/my/now').catch(() => null))?.find(c => !c.present);
   const latest = async () => { const { request } = await api('/my/request'); return request; };
   // What became of it, in the shape of a scan's result.
-  const answer = r => { NT.saved(KEEP, null); return { result: r.state === 'present' ? 'present' : 'refused', class: r.class, professor: r.professor, room: r.room, session: r.session, name: r.name, roll: r.roll, at: r.at || undefined }; };
+  const answer = r => { NT.saved(KEEP, null); return { result: { present: 'present', gone: 'gone' }[r.state] || 'refused', class: r.class, professor: r.professor, room: r.room, session: r.session, name: r.name, roll: r.roll, at: r.at || undefined }; };
   // The same screen as "You're marked present", still working on it. done gets the answer, once.
   function wait(into, r, more, done) {
     into.classList.add('fresh'); into.replaceChildren(el('span.badge.work', { svg: 'clock' }), el('h1', 'Request sent'), el('p.run.wait', el('i'), 'Waiting for approval'), el('p.sub', 'Stay seated. You can close this page.'),

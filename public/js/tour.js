@@ -58,7 +58,7 @@ const Tour = (() => {
       await m.to(file, [{ transform: 'none', opacity: 1 }, { transform: 'translate(225px,-22px) rotate(4deg)', opacity: 1, offset: .55 }, { transform: 'translate(448px,0) scale(.55)', opacity: 0 }], 1700, { ease: EASE });
       lines.forEach((x, i) => m.free(m.come(x, 850, { y: 18, delay: i * 150 }))); for (let i = 1; i <= PEOPLE.length; i++) { n.textContent = `${i} students`; await m.wait(30 + i * 3); }
     }, sheet, cls, el('div.path', bar), file);
-    return { node: el('div.page', el('h1', 'Add everyone with one file'), el('p.lead', 'The student sheet you already have'), p.box, again(p.start)), start: p.start };
+    return { node: el('div.page', el('h1', 'Add everyone with one file'), el('p.lead', 'The student sheet you already have. ', el('b', 'No sheet?'), ' They can join by scanning.'), p.box, again(p.start)), start: p.start };
   }
 
   function password() {
@@ -96,6 +96,19 @@ const Tour = (() => {
     return { node: el('div.page', el('h1', "Someone can't scan? Press ↓ then Enter"), el('p.lead', 'First check that they are in class'), p.box, again(p.start)), start: p.start };
   }
 
+  // The wrong class was started. The screen notices, and one press leads back to the list of classes.
+  function mixup() {
+    const WRONG = 'Computer Networks CSE', cv = el('canvas'), name = el('b.cn'), num = el('strong'), of = el('span'), yes = el('span.pill', 'Switch class'), box = el('div.rbox.mixq', el('h4', 'Wrong class?'), el('p', "Most of these students aren't in this class."), yes, el('span.pill.soft', 'Keep going'));
+    const row = t => el('div.rm', t), right = row(CLASS), list = el('div.in.rms', el('h4', 'Choose class'), row(WRONG), right, row('Digital Electronics ECE')), qr = el('div.in.qrin', cv, el('div.rside', name, num, of, box)), pc = el('div.win.pcw.mid', list, qr), all = PEOPLE.length - EXAMPLE.absent.length;
+    const p = picture(() => { qr.style.cssText = right.style.cssText = ''; gone(box, list); name.textContent = WRONG; num.textContent = '0'; of.textContent = 'of 36 present'; paint(cv, QRS[0]); }, async (m, s) => {
+      s.querySelector('.cur')?.remove(); const h = hand(m, s); await m.come(pc, 1000); await m.wait(700); paint(cv, QRS[1]); await m.wait(700); paint(cv, QRS[2]); await m.come(box, 800, { y: 12, s: .96 }); await m.wait(700);
+      await h.to(yes, 1300); await h.press(yes); m.free(m.go(qr, 450)); await m.wait(250); await m.come(list, 700, { y: 0, s: .97 }); await m.wait(250); await h.to(right, 1000); m.free(m.to(right, [{ background: 'var(--panel)', color: 'var(--ink)' }, { background: 'var(--bt)', color: 'var(--on)' }], 220)); await h.press(right);
+      name.textContent = CLASS; of.textContent = `of ${PEOPLE.length} present`; paint(cv, QRS[3]); box.style.opacity = 0; m.free(h.leave()); m.free(m.go(list, 450)); await m.wait(250); await m.come(qr, 900, { y: 0, s: .97 });
+      for (let i = 1; i <= all; i++) { num.textContent = i; if (i % 6 === 0) paint(cv, QRS[i / 6]); await m.wait(60 + i * 5); }
+    }, pc, el('div.stand.mid'));
+    return { node: el('div.page', el('h1', 'Wrong class? Press Switch class'), el('p.lead', 'Nobody stays marked in the wrong one'), p.box, again(p.start)), start: p.start };
+  }
+
   // One thing to do at a time, in big letters, while the screen beside it glows where to do it.
   function practice() {
     const f = el('iframe', { title: 'Practice classroom PC', allow: "fullscreen 'none'" }), K = t => el('kbd', t), first = i => PEOPLE[i].name.split(' ')[0], [a, b] = EXAMPLE.absent; let at = 0;
@@ -106,7 +119,7 @@ const Tour = (() => {
     const redo = () => { setNext('Skip practice', true); set(0); f.contentWindow.location.replace('/practice'); };
     f.onload = () => { set(0); f.contentWindow.focus(); }; f.src = '/practice';
     return { node: el('div.page', el('div.play', el('div.coach', el('span.tag', 'Your turn. Nothing is saved.'), say, el('div.steps6', { 'aria-hidden': 'true' }, marks), again(redo)), el('div.pc', f))), next: 'Skip practice', soft: true, frame: f, start: () => set(at),
-      hear: what => { const n = { in: 1, live: 2, scanned: 3, answered: 4, marked: 5, ended: 6 }[what]; if (/marked|answered/.test(what) && at < 2) return; if (n > at || what === 'live') set(n); if (what === 'ended') setNext('Continue'); } };
+      hear: what => { const n = { in: 1, again: 1, live: 2, scanned: 3, answered: 4, marked: 5, ended: 6 }[what]; if (/marked|answered/.test(what) && at < 2) return; if (n > at || /live|again/.test(what)) set(n); if (what === 'ended') setNext('Continue'); } };
   }
 
   function ready() {
@@ -116,7 +129,7 @@ const Tour = (() => {
   }
 
   /* Around the steps */
-  const STEPS = [welcome, make, students, password, stuck, practice, ready], page = () => document.querySelector('.shell');
+  const STEPS = [welcome, make, students, password, stuck, mixup, practice, ready], page = () => document.querySelector('.shell');
   let root = null, step = 0, now = null, main, back, next, dots, ctx;
   setNext = (text, soft) => { next.replaceChildren(text); next.className = 'btn' + (soft ? ' soft' : ''); };
   function shell() {
@@ -150,11 +163,12 @@ const Tour = (() => {
 
   /* Then their own page: what it is for, and the two places to begin */
   async function point() {
-    document.documentElement.classList.remove('touring'); await ctx.home(); if (root || shut) return; const has = ctx.has(), $ = NT.$; scrollTo(0, 0); page().inert = true;
+    document.documentElement.classList.remove('touring'); await ctx.home(); if (root || shut) return; const has = ctx.has(), $ = NT.$, line = $('.asked'); scrollTo(0, 0); page().inert = true;
     const at = [[$('#main'), 'This is your dashboard', has.classes && has.password ? 'See and correct attendance here, any time.' : 'Just two things to do here now:', !(has.classes && has.password) && (() => el('div.two1', el('span', { svg: 'plus' }, 'Add your classes'), el('span', { svg: 'key' }, 'Set your projector password')))],
+      line && [line, 'Requests show up here', 'Press it to answer them inside their session.'],
       [$('#new'), 'Add your classes here', 'Press New class, then upload the student sheet.'],
       has.password ? [$('#pw'), 'Your projector password', 'You type it in class. Forgot it? It is always here.'] : [$('#pw'), 'Set your projector password', 'You type it in class to start attendance.'],
-      [$('#drawer [data-report]'), 'Something not working?', 'Press it and write what went wrong.']]; let i = 0;
+      [$('#drawer [data-report]'), 'Something not working?', 'Press it and write what went wrong.']].filter(Boolean); let i = 0;
     const spot = el('div.spot', { style: 'opacity:0' }), note = el('div.note1', { role: 'dialog', 'aria-label': 'Where to begin', tabindex: -1, style: 'opacity:0' }), shade = el('div.shade'); document.body.append(shade, spot, note);
     const bye = () => { shut = null; shade.remove(); page().inert = false; note.inert = true; spot.style.opacity = note.style.opacity = 0; setTimeout(() => { spot.remove(); note.remove(); }, calm ? 0 : 700); };
     const move = by => { i += by; if (i >= at.length) return bye(); if (i < 0) { bye(); return go(STEPS.length - 1); } place(); };
@@ -165,7 +179,7 @@ const Tour = (() => {
         const kids = [el('h2', h), el('p', p), more && more(), el('div.row', el('button.btn.soft', { type: 'button', onclick: () => move(-1) }, 'Back'), el('span.mut', `${i + 1} of ${at.length}`), el('button.btn', { type: 'button', onclick: () => move(1) }, i === at.length - 1 ? 'Got it' : more ? 'Show me where' : 'Next'))].filter(Boolean);
         note.replaceChildren(...kids); if (!calm) kids.forEach((k, j) => k.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 650, delay: 180 + j * 80, easing: SOFT, fill: 'backwards' })); note.focus({ preventScroll: true });
       }
-      const H = note.offsetHeight, W = note.offsetWidth; note.style.left = (big ? r.left + r.width / 2 - W / 2 : r.right + 26) + 'px'; note.style.top = Math.max(16, Math.min(innerHeight - H - 16, r.top + (end - r.top) * (big ? .62 : .5) - H / 2)) + 'px';
+      const H = note.offsetHeight, W = note.offsetWidth, under = !big && r.right + 42 + W > innerWidth; note.style.left = (big || under ? r.left + r.width / 2 - W / 2 : r.right + 26) + 'px'; note.style.top = Math.max(16, Math.min(innerHeight - H - 16, under ? end + 26 : r.top + (end - r.top) * (big ? .62 : .5) - H / 2)) + 'px';
     };
     shut = { bye, move, place }; place(); setTimeout(() => { if (shut?.bye === bye) spot.style.opacity = note.style.opacity = 1; }, calm ? 0 : 450);
   }

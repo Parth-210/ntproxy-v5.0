@@ -64,6 +64,7 @@ CREATE TABLE classrooms (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   professor_id BIGINT NOT NULL REFERENCES professors(id),
   name TEXT NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 80),
+  by_scan BOOLEAN NOT NULL DEFAULT FALSE, -- while it has no students, whoever scans its session joins it
   archived_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -72,6 +73,8 @@ CREATE TABLE roster (
   classroom_id BIGINT NOT NULL REFERENCES classrooms(id) ON DELETE CASCADE,
   roll TEXT NOT NULL CHECK (roll = upper(btrim(roll))),
   name TEXT NOT NULL,
+  joined_in UUID, -- the session they joined in, by scanning or by an approved request
+  missed UUID[], -- the sessions held before they joined, which have them as absent
   PRIMARY KEY (classroom_id, roll)
 );
 CREATE INDEX roster_roll ON roster(roll);
@@ -83,7 +86,9 @@ CREATE TABLE sessions (
   started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   qr_closes_at TIMESTAMPTZ NOT NULL,
   ended_at TIMESTAMPTZ,
-  counts BOOLEAN -- null: it counts if anyone was present. false: archived, so it counts for nobody
+  counts BOOLEAN, -- null: it counts if anyone was present. false: archived, so it counts for nobody
+  joins BOOLEAN NOT NULL DEFAULT FALSE, -- its class had no students when it started, so whoever scans joins
+  took_out TEXT[] -- who left the class together with it. Restoring it brings them back
 );
 CREATE INDEX sessions_classroom ON sessions(classroom_id, started_at DESC);
 CREATE UNIQUE INDEX one_live_session ON sessions(classroom_id) WHERE ended_at IS NULL;

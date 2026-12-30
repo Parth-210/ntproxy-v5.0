@@ -1,17 +1,16 @@
 const { q, one, tx } = require('../lib/db');
 const { h, fail, text, uuid, id, limiter } = require('../lib/http');
 const { randomUUID } = require('crypto');
-const { need, projectorKey, lock, unlock } = require('../lib/auth');
+const { need, projectorKey, lock, unlock, stay } = require('../lib/auth');
 const { readClassList, write, ROLL, clean } = require('../lib/csv');
 const { ahead } = require('../lib/qr');
 const { addMinutes, addWhenLeft, minAttendance: min } = require('../lib/config');
 const { reset } = require('../lib/passkeys'), note = require('../lib/note');
 const { blend } = require('../lib/batch');
-const S = require('../lib/sessions'), { counted } = S, asks = require('../lib/asks');
+const S = require('../lib/sessions'), { counted } = S, asks = require('../lib/asks'), R = require('../lib/roster'), { join, late, MAX } = R;
 const { dayTime, date } = require('../lib/time');
 const r = require('express').Router();
 const prof = need('professor', 'admin'), screen = need('professor', 'admin', 'projector');
-const MAX = 1000;
 
 /* Class lists */
 // Only students on the college list can join a classroom, because only they can sign in and scan.
@@ -31,10 +30,9 @@ r.post('/class-list/check', prof, h(async req => {
   return { ...(await match(got.students)), problems: got.problems };
 }));
 r.get('/college-list', prof, h(() => q(`SELECT roll, name, ${BATCH} FROM students WHERE active ORDER BY roll`)));
-const fill = (run, room, students) => run('INSERT INTO roster (classroom_id, roll, name) SELECT $1, * FROM unnest($2::text[], $3::text[]) ON CONFLICT (classroom_id, roll) DO UPDATE SET name = excluded.name', [room, students.map(s => s.roll), students.map(s => s.name)]);
 
-r.get('/classrooms', screen, h(req => q(`SELECT c.id, c.name, (SELECT count(*)::int FROM roster WHERE classroom_id = c.id) AS students,
-  (SELECT id FROM sessions WHERE classroom_id = c.id AND ended_at IS NULL) AS live, (SELECT max(started_at) FROM sessions WHERE classroom_id = c.id) AS last
+r.get('/classrooms', screen, h(req => q(`SELECT c.id, c.name, c.by_scan, (SELECT count(*)::int FROM roster WHERE classroom_id = c.id) AS students,
+  (SELECT id FROM sessions WHERE classroom_id = c.id AND ended_at IS NULL) AS live, (SELECT max(started_at) FROM sessions WHERE classroom_id = c.id AND counts IS NOT FALSE) AS last
   FROM classrooms c WHERE c.professor_id = $1 AND c.archived_at IS NULL ORDER BY c.name`, [req.user.role === 'admin' ? 0 : req.user.id])));
 // Put away by its professor. It can always be brought back.
 r.get('/classrooms/archived', need('professor'), h(req => q(`SELECT c.id, c.name, (SELECT count(*)::int FROM sessions WHERE classroom_id = c.id) AS sessions FROM classrooms c WHERE c.professor_id = $1 AND c.archived_at IS NOT NULL ORDER BY c.archived_at DESC`, [req.user.id])));
@@ -54,10 +52,10 @@ async function records(where, v) {
 r.get('/overview', need('professor'), h(async req => {
   const mine = 'c.professor_id = $1 AND c.archived_at IS NULL', me = [req.user.id];
   const [rooms, people, mix, sessions, recent, { archived }] = await Promise.all([
-    q(`SELECT c.id, c.name, (SELECT count(*)::int FROM sessions s WHERE s.classroom_id = c.id AND ${counted}) AS sessions FROM classrooms c WHERE ${mine} ORDER BY c.name`, me),
+    q(`SELECT c.id, c.name, c.by_scan, (SELECT count(*)::int FROM sessions s WHERE s.classroom_id = c.id AND ${counted}) AS sessions FROM classrooms c WHERE ${mine} ORDER BY c.name`, me),
     records(mine, me), groups(mine, me),
-    q(`SELECT l.id, l.name, l.started_at, l.ended_at, l.classroom, l.class, l.nth, n.total, n.present FROM (SELECT s.id, s.name, s.started_at, s.ended_at, c.id AS classroom, c.name AS class, row_number() OVER (PARTITION BY c.id ORDER BY s.started_at, s.id)::int AS nth
-      FROM sessions s JOIN classrooms c ON c.id = s.classroom_id WHERE ${mine} ORDER BY s.ended_at IS NULL DESC, s.started_at DESC LIMIT 4) l,
+    q(`SELECT l.id, l.name, l.started_at, l.ended_at, l.classroom, l.class, l.nth, n.total, n.present FROM (SELECT * FROM (SELECT s.id, s.name, s.started_at, s.ended_at, s.counts, c.id AS classroom, c.name AS class, row_number() OVER (PARTITION BY c.id ORDER BY s.started_at, s.id)::int AS nth
+      FROM sessions s JOIN classrooms c ON c.id = s.classroom_id WHERE ${mine}) s WHERE s.counts IS NOT FALSE ORDER BY s.ended_at IS NULL DESC, s.started_at DESC LIMIT 4) l,
       LATERAL (SELECT count(*)::int AS total, count(*) FILTER (WHERE a.present)::int AS present FROM attendance a WHERE a.session_id = l.id) n ORDER BY l.ended_at IS NULL DESC, l.started_at DESC`, me),
     // The last sessions of each class, for its small chart.
     q(`SELECT l.classroom, l.id, l.started_at, n.total, n.present FROM (SELECT c.id AS classroom, s.id, s.started_at FROM classrooms c, LATERAL (SELECT s.id, s.started_at FROM sessions s WHERE s.classroom_id = c.id AND ${counted} ORDER BY s.started_at DESC LIMIT 10) s WHERE ${mine}) l,
@@ -65,7 +63,7 @@ r.get('/overview', need('professor'), h(async req => {
     one('SELECT count(*)::int AS archived FROM classrooms WHERE professor_id = $1 AND archived_at IS NOT NULL', me)
   ]);
   const low = people.filter(p => 100 * p.present < min * p.held), add = (l, k) => l.reduce((n, p) => n + p[k], 0);
-  return { min, archived, asks: await asks.waiting(mine, me), students: new Set(people.map(p => p.roll)).size, low: new Set(low.map(p => p.roll)).size, sessions,
+  return { min, archived, asks: await asks.tally(mine, me), students: new Set(people.map(p => p.roll)).size, low: new Set(low.map(p => p.roll)).size, sessions,
     classes: rooms.map(c => { const l = people.filter(p => p.classroom === c.id); return { ...c, batch: blend(mix.filter(g => g.classroom === c.id)), students: l.length, held: add(l, 'held'), present: add(l, 'present'), low: low.filter(p => p.classroom === c.id).length, recent: recent.filter(s => s.classroom === c.id).map(({ classroom, ...s }) => s) }; }),
     lowest: low.sort((a, b) => a.present / a.held - b.present / b.held || b.held - a.held).slice(0, 4) };
 }));
@@ -73,22 +71,23 @@ r.post('/classrooms', need('professor'), h(async req => {
   const name = text(req.body.name, 80, 'The classroom name'), { students } = await match(rolls(req.body.students || []));
   return tx(async run => {
     const [c] = await run('INSERT INTO classrooms (professor_id, name) VALUES ($1,$2) RETURNING id, name', [req.user.id, name]);
-    await fill(run, c.id, students);
+    await join(run, c.id, students);
     return c;
   });
 }));
 r.get('/classrooms/:id', prof, h(async req => {
   const c = await S.classroom(req.user, id(req.params.id));
-  const [students, keys, mix, sessions] = await Promise.all([
+  const [students, keys, mix, sessions, asked] = await Promise.all([
     records('c.id = $1', [c.id]),
     q('SELECT r.roll, k.created_at, k.last_used_at FROM roster r JOIN students s ON s.roll = r.roll JOIN passkeys k ON k.student_id = s.id WHERE r.classroom_id = $1', [c.id]),
     groups('c.id = $1', [c.id]),
     q(`SELECT s.id, s.name, s.started_at, s.ended_at, ${S.state}, count(a.roll)::int AS total, count(a.roll) FILTER (WHERE a.present)::int AS present,
         count(a.roll) FILTER (WHERE a.present AND a.source <> 'scan')::int AS by_hand
-      FROM sessions s LEFT JOIN attendance a ON a.session_id = s.id WHERE s.classroom_id = $1 GROUP BY s.id ORDER BY s.started_at DESC`, [c.id])
+      FROM sessions s LEFT JOIN attendance a ON a.session_id = s.id WHERE s.classroom_id = $1 GROUP BY s.id ORDER BY s.started_at DESC`, [c.id]),
+    asks.tally('c.id = $1', [c.id])
   ]);
-  const key = new Map(keys.map(k => [k.roll, k]));
-  return { id: c.id, name: c.name, professor: c.professor, archived: !!c.archived_at, batch: blend(mix), min, sessions,
+  const key = new Map(keys.map(k => [k.roll, k])), wait = new Map(asked.map(k => [k.session, k.n]));
+  return { id: c.id, name: c.name, by_scan: c.by_scan, professor: c.professor, archived: !!c.archived_at, batch: blend(mix), min, sessions: sessions.map(s => ({ ...s, asks: wait.get(s.id) || 0 })),
     students: students.map(({ classroom, ...s }) => ({ ...s, joined: key.has(s.roll), passkey_at: key.get(s.roll)?.created_at, passkey_used: key.get(s.roll)?.last_used_at })) };
 }));
 // One student's record in this classroom.
@@ -103,44 +102,42 @@ const told = (run, req, c, what, detail, gone) => note(run, req.user, 'classes',
 const few = l => l.slice(0, 20).join(', ') + (l.length > 20 ? ` and ${l.length - 20} more` : '');
 r.patch('/classrooms/:id', prof, h(async req => {
   const c = await S.classroom(req.user, id(req.params.id));
+  // Whether students may join by scanning while the class has none.
+  if (typeof req.body.by_scan === 'boolean') { await tx(async run => { await run('UPDATE classrooms SET by_scan = $2 WHERE id = $1', [c.id, req.body.by_scan]); await told(run, req, c, req.body.by_scan ? 'Students join by scanning' : 'Students no longer join by scanning'); }); return { ok: true }; }
   const name = text(req.body.name, 80, 'The classroom name');
   if (name !== c.name) await tx(async run => { await run('UPDATE classrooms SET name = $2 WHERE id = $1', [c.id, name]); await told(run, req, c, 'Renamed class', 'Now ' + name); });
   return { ok: true };
 }));
-// A new upload replaces the list. Lectures already held keep the list they had.
+// Whoever comes late was absent in the sessions held before, unless the professor says no: missed: false.
+// A new upload replaces the list. Lectures already held keep the list they had, and nobody joins a running one by scanning any more.
 r.put('/classrooms/:id/students', prof, h(async req => {
   const c = await S.classroom(req.user, id(req.params.id)), { students } = await match(rolls(req.body.students));
   if (!students.length) fail(400, 'The new list has no students from the college list.');
   return tx(async run => {
     const was = new Set((await run('SELECT roll FROM roster WHERE classroom_id = $1', [c.id])).map(s => s.roll));
-    const removed = (await run('DELETE FROM roster WHERE classroom_id = $1 AND NOT roll = ANY($2) RETURNING roll', [c.id, students.map(s => s.roll)])).map(s => s.roll), fresh = students.filter(s => !was.has(s.roll)).map(s => s.roll);
-    await join(run, c.id, students);
-    if (fresh.length) await told(run, req, c, 'Added to class', few(fresh)); if (removed.length) await told(run, req, c, 'Removed from class', few(removed));
+    const keep = new Set(students.map(s => s.roll)), removed = await R.leave(run, c.id, [...was].filter(x => !keep.has(x))), fresh = students.filter(s => !was.has(s.roll));
+    await join(run, c.id, students); if (req.body.missed !== false) await late(run, c.id, fresh); await run('UPDATE sessions SET joins = FALSE WHERE classroom_id = $1 AND ended_at IS NULL AND joins', [c.id]);
+    if (fresh.length) await told(run, req, c, 'Added to class', few(fresh.map(s => s.roll))); if (removed.length) await told(run, req, c, 'Removed from class', few(removed));
     return { added: fresh.length, removed: removed.length };
   });
 }));
-// Also joins the lecture going on now, if there is one.
-async function join(run, room, students) {
-  await fill(run, room, students);
-  await run('INSERT INTO attendance (session_id, roll, name) SELECT s.id, x.* FROM sessions s, unnest($2::text[], $3::text[]) x WHERE s.classroom_id = $1 AND s.ended_at IS NULL ON CONFLICT DO NOTHING', [room, students.map(s => s.roll), students.map(s => s.name)]);
-}
 r.post('/classrooms/:id/students', prof, h(async req => {
   const c = await S.classroom(req.user, id(req.params.id)), { students, unknown } = await match(rolls(req.body.rolls));
   if (!students.length) fail(400, 'None of these students are on the college list.');
   return tx(async run => {
     const was = new Set((await run('SELECT roll FROM roster WHERE classroom_id = $1', [c.id])).map(s => s.roll)), fresh = students.filter(s => !was.has(s.roll));
     if (was.size + fresh.length > MAX) fail(400, `A classroom can hold up to ${MAX} students.`);
-    await join(run, c.id, fresh); if (fresh.length) await told(run, req, c, 'Added to class', few(fresh.map(s => s.roll)));
+    await join(run, c.id, fresh); if (req.body.missed !== false) await late(run, c.id, fresh); if (fresh.length) await told(run, req, c, 'Added to class', few(fresh.map(s => s.roll)));
     return { added: fresh.length, unknown: unknown.map(s => s.roll) };
   });
 }));
 r.post('/classrooms/:id/students/remove', prof, h(async req => {
   const c = await S.classroom(req.user, id(req.params.id));
-  return tx(async run => { const l = (await run('DELETE FROM roster WHERE classroom_id = $1 AND roll = ANY($2) RETURNING roll', [c.id, rolls(req.body.rolls).map(s => s.roll)])).map(s => s.roll); if (l.length) await told(run, req, c, 'Removed from class', few(l)); return { removed: l.length }; });
+  return tx(async run => { const l = await R.leave(run, c.id, rolls(req.body.rolls).map(s => s.roll)); if (l.length) await told(run, req, c, 'Removed from class', few(l)); return { removed: l.length }; });
 }));
 r.delete('/classrooms/:id/students/:roll', prof, h(async req => {
   const c = await S.classroom(req.user, id(req.params.id));
-  await tx(async run => { const l = await run('DELETE FROM roster WHERE classroom_id = $1 AND roll = $2 RETURNING roll', [c.id, clean(req.params.roll)]); if (l.length) await told(run, req, c, 'Removed from class', l[0].roll); });
+  await tx(async run => { const l = await R.leave(run, c.id, [clean(req.params.roll)]); if (l.length) await told(run, req, c, 'Removed from class', l[0]); });
   return { ok: true };
 }));
 // Only for students on this professor's own list. Every reset is kept where admins see it.
@@ -211,12 +208,14 @@ const turns = async (s, user) => plain(await q(`SELECT l.counts, l.source, l.rea
 r.get('/sessions/:id', screen, h(async req => {
   const s = await S.open(req.user, uuid(req.params.id));
   return { id: s.id, name: s.name, nth: (await one('SELECT count(*)::int AS n FROM sessions WHERE classroom_id = $1 AND (started_at, id) <= (SELECT started_at, id FROM sessions WHERE id = $2)', [s.classroom_id, s.id])).n, class: s.class_name, classroom: s.classroom_id, professor: s.professor, started_at: s.started_at, ended_at: s.ended_at, now: Date.now(),
-    counts: s.counts, decided: s.counts === null ? null : (await turns(s.id, req.user))[0], students: await q('SELECT roll, name FROM attendance WHERE session_id = $1 ORDER BY roll', [s.id]), marks: await marksOf(s.id) };
+    // joined: who would leave together with it. alone: no other session of this class counts, so most likely it was never this class.
+    joins: s.joins, joined: (await R.joinedIn(q, s)).length, alone: !(await one(`SELECT 1 FROM sessions s WHERE s.classroom_id = $1 AND s.id <> $2 AND ${counted} LIMIT 1`, [s.classroom_id, s.id])), took_out: (s.took_out || []).length, counts: s.counts, decided: s.counts === null ? null : (await turns(s.id, req.user))[0], students: await q('SELECT roll, name FROM attendance WHERE session_id = $1 ORDER BY roll', [s.id]), marks: await marksOf(s.id) };
 }));
 // The database keeps a reason with every change by an admin. The page asks for none, so it says that.
 const PLAIN = 'No reason given', because = req => (req.user.role === 'admin' ? text(req.body.reason || PLAIN, 200, 'The reason') : null);
 // A professor sees what was changed and when, but not which admin did it.
 const plain = (l, user) => l.map(x => ({ ...x, reason: x.reason === PLAIN ? null : x.reason, by: x.source === 'admin' && user.role !== 'admin' ? null : x.by }));
+// Archived by mistake or on purpose, it takes along whoever joined in it when out is true. Put back, it brings them back.
 r.post('/sessions/:id/counts', prof, h(async req => {
   const s = await S.open(req.user, uuid(req.params.id)), on = req.body.counts, reason = because(req);
   if (typeof on !== 'boolean') fail(400, 'Choose whether this session counts.');
@@ -226,14 +225,16 @@ r.post('/sessions/:id/counts', prof, h(async req => {
     // Put back, it follows the normal rule again. With nobody present it counts only because someone said so.
     const [changed] = await run(`UPDATE sessions SET counts = CASE WHEN NOT $2::boolean THEN false WHEN ${here} THEN null ELSE true END WHERE id = $1 AND coalesce(counts, ${here}) <> $2 RETURNING id`, [s.id, on]);
     if (changed) await run('INSERT INTO session_log (session_id, counts, source, actor_id, reason) VALUES ($1,$2,$3,$4,$5)', [s.id, on, req.user.role, req.user.id, reason]);
-    return { ok: true };
+    const n = on ? await R.putBack(run, s) : req.body.out === true ? await R.takeOut(run, s) : 0;
+    if (n) await told(run, req, { id: s.classroom_id, name: s.class_name, professor: s.professor }, on ? 'Added to class' : 'Removed from class', `${n} who joined on ${dayTime(s.started_at)}`);
+    return { ok: true, [on ? 'back' : 'out']: n };
   });
 }));
 // Asked for about once a second while the lecture runs. It always sends the
 // whole picture, so a missed reply can never leave the count wrong.
 r.get('/sessions/:id/live', screen, h(async req => {
   const s = await S.open(req.user, uuid(req.params.id)), now = Date.now(), open = !s.ended_at && now < +s.qr_closes_at;
-  return { now, ended: !!s.ended_at, name: s.name, class: s.class_name, marks: await marksOf(s.id), size: (await one('SELECT count(*)::int AS n FROM attendance WHERE session_id = $1', [s.id])).n, asks: (await asks.waiting('s.id = $1', [s.id])).map(k => ({ id: k.id, roll: k.roll, name: k.name, why: k.why, unlisted: k.unlisted })),
+  return { now, ended: !!s.ended_at, name: s.name, class: s.class_name, marks: await marksOf(s.id), size: (await one('SELECT count(*)::int AS n FROM attendance WHERE session_id = $1', [s.id])).n, asks: (await asks.waiting('s.id = $1', [s.id])).map(k => ({ id: k.id, roll: k.roll, name: k.name, why: k.why, unlisted: k.unlisted })), strangers: asks.strangers(s.id),
     closes_in: open ? s.qr_closes_at - now : 0, codes: open ? ahead(s.id, now, Number(req.query.from) || 0) : [] };
 }));
 r.post('/sessions/:id/marks', screen, h(async req => {
@@ -253,10 +254,12 @@ r.post('/requests/:id', screen, h(req => tx(async run => {
   const [k] = await run('SELECT k.session_id, k.refused_at, t.roll, t.name FROM mark_requests k JOIN students t ON t.id = k.student_id WHERE k.id = $1 FOR UPDATE OF k', [id(req.params.id)]); if (!k) none();
   const s = await S.open(req.user, k.session_id), [a] = await run('SELECT source FROM attendance WHERE session_id = $1 AND roll = $2', [s.id, k.roll]);
   if (k.refused_at || a?.source) fail(409, 'This request was already answered.', 'answered');
+  if ((await run('SELECT counts FROM sessions WHERE id = $1 FOR SHARE', [s.id]))[0]?.counts === false) fail(409, 'This session is archived.', 'answered');
   if (yes && !a) {
-    if ((await run('SELECT count(*)::int AS n FROM roster WHERE classroom_id = $1', [s.classroom_id]))[0].n >= MAX) fail(400, `A classroom can hold up to ${MAX} students.`);
-    await join(run, s.classroom_id, [k]); await run('INSERT INTO attendance (session_id, roll, name) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [s.id, k.roll, k.name]);
-    await told(run, req, { id: s.classroom_id, name: s.class_name, professor: s.professor }, 'Added to class', k.roll);
+    const [{ n, on }] = await run('SELECT count(*)::int AS n, coalesce(bool_or(roll = $2), FALSE) AS on FROM roster WHERE classroom_id = $1', [s.classroom_id, k.roll]);
+    if (!on) { if (n >= MAX) fail(400, `A classroom can hold up to ${MAX} students.`); await join(run, s.classroom_id, [k], s.id); await late(run, s.classroom_id, [k]); }
+    await run('INSERT INTO attendance (session_id, roll, name) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [s.id, k.roll, k.name]);
+    if (!on) await told(run, req, { id: s.classroom_id, name: s.class_name, professor: s.professor }, 'Added to class', k.roll);
   }
   if (!yes) await run('UPDATE mark_requests SET refused_at = now() WHERE id = $1', [id(req.params.id)]);
   if (yes || a) await S.saveMarks(s.id, [{ id: randomUUID(), roll: k.roll, present: yes }], { source: req.user.role, id: req.user.id, projector: req.user.kind === 'projector', reason }, run);
@@ -292,6 +295,20 @@ r.post('/sessions/:id/end', screen, h(async req => {
   // Projectors lose this lecture now. The screen signs itself out, and this makes sure of it.
   await q(`UPDATE logins SET session_id = NULL, expires_at = now() + interval '${AFTER}' WHERE kind = 'projector' AND session_id = $1`, [s.id]);
   return t;
+}));
+// The wrong class was started. Its session stops counting, whoever joined in it leaves again, and the same screen can start another
+// class at once. If nobody was marked and nobody asked, there is nothing to keep.
+r.post('/sessions/:id/switch', need('professor', 'projector'), h(async req => {
+  const s = await S.open(req.user, uuid(req.params.id)); if (s.ended_at) fail(409, 'This session has ended.');
+  const out = await tx(async run => {
+    const [was] = await run('UPDATE sessions SET ended_at = $2, counts = FALSE WHERE id = $1 AND ended_at IS NULL RETURNING id', [s.id, new Date(req.arrivedAt)]); if (!was) fail(409, 'This session has ended.');
+    const n = await R.takeOut(run, s);
+    await run(`UPDATE logins SET session_id = NULL, expires_at = now() + interval '${AFTER}' WHERE kind = 'projector' AND session_id = $1`, [s.id]);
+    const [gone] = await run('DELETE FROM sessions WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM attendance_log WHERE session_id = $1) AND NOT EXISTS (SELECT 1 FROM mark_requests WHERE session_id = $1) RETURNING id', [s.id]);
+    if (!gone) await run('INSERT INTO session_log (session_id, counts, source, actor_id) VALUES ($1, FALSE, $2, $3)', [s.id, req.user.role, req.user.id]);
+    return n;
+  });
+  await stay(req.user); return { out };
 }));
 r.patch('/sessions/:id', screen, h(async req => {
   const s = await S.open(req.user, uuid(req.params.id));
