@@ -67,7 +67,8 @@
     // A password typed straight away lands in its box, wherever the last click was.
     document.addEventListener('keydown', e => { if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey && !$('#p-code').hidden && !document.querySelector('dialog[open]')) $('#code').focus(); });
   }
-  $('#peek').innerHTML = icon('eye'); $('#peek').onclick = () => { peek(!$('#peek').classList.contains('on')); $('#code').focus(); };
+  $('#peek').innerHTML = icon('eye').replace('</svg>', '<path class="slash" d="M4.5 4.5l15 15"/></svg>'); // crossed out while the letters are hidden
+  $('#peek').onclick = () => { peek(!$('#peek').classList.contains('on')); $('#code').focus(); };
   $('#code').oninput = () => { $('#code-err').textContent = ''; };
 
   /* Choose */
