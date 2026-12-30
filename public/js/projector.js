@@ -179,7 +179,7 @@
       // The QR may stop early if someone closed it elsewhere, so this always replaces.
       if (added === l.added) l.closesAt = now + r.closes_in;
       heard(l, r.asks); if (r.ended && !l.m.queue.length) return finish(l);
-      if (r.size !== l.students.length) { const s = await api('/sessions/' + l.id); l.students = s.students; r.marks = s.marks; /* the newer of the two answers */ l.joins = s.joins; filling(l); l.m = Object.assign(new Marking({ students: s.students, marks: s.marks, waiting: l.m.queue, changed: draw }), { text: l.m.text, popup: l.m.popup, line: l.m.line, recent: l.m.recent, undoable: l.m.undoable }); }
+      if (r.size !== l.students.length) { const s = await api('/sessions/' + l.id); l.students = s.students; r.marks = s.marks; /* the newer of the two answers */ l.joins = s.joins; l.by_scan = s.by_scan; l.fresh = s.fresh; filling(l); l.m = Object.assign(new Marking({ students: s.students, marks: s.marks, waiting: l.m.queue, changed: draw }), { text: l.m.text, popup: l.m.popup, line: l.m.line, recent: l.m.recent, undoable: l.m.undoable }); }
       // A reply that set off before a save finished is already out of date.
       if (began === l.acked) { l.m.setServer(r.marks); if (r.name !== undefined && !l.naming) rename(l, r.name, r.class); }
       draw(); doubt(l, r.strangers);
@@ -259,7 +259,7 @@
   // An ordinary mark, which also works without internet. Only someone missing from the class list has to be added by the server first.
   async function decide(l, roll, present) {
     if (l.m.byRoll.has(roll)) return l.m.mark(roll, present); const k = l.asked.get(roll); if (!k || k.done) return; k.done = present ? 'in' : 'in no'; draw();
-    try { await api('/requests/' + k.id, { body: { approve: present } }); if (!l.dead) toast(`${k.name}: ${present ? 'Added to the class and marked present' : 'Request rejected'}`); }
+    try { const { more } = await api('/requests/' + k.id, { body: { approve: present } }); if (!l.dead) toast(more ? `${k.name} and ${more} more from the same batch: Added and marked present` : `${k.name}: ${present ? 'Added to the class and marked present' : 'Request rejected'}`); }
     catch (x) { if (l.dead || x.code === 'answered') return; k.done = null; toast(x.message); draw(); }
   }
   // A click only chooses, so a stray one marks nobody. That one student is then answered, and nobody is chosen after.
@@ -275,6 +275,7 @@
     const q = l.askers, into = queue.lastChild; if (fedAsks !== l) { fedAsks = l; asks.clear(); into.replaceChildren(); queue.hidden = true; }
     const fresh = q.filter(k => !asks.has(k.roll)), gone = [...asks].filter(([r]) => !q.some(k => k.roll === r)), size = () => { if (!l.lots) into.querySelectorAll('h3').forEach(h => h.remove()); const n = into.children.length; queue.className = l.lots ? 'lots' + (l.askers.some(k => end(k.roll)[1].length > 2) ? ' wide' : '') : n < 3 ? 'names' : ''; queue.hidden = !n; };
     const stack = () => { const at = into.scrollTop; let was; into.replaceChildren(...l.askers.flatMap(k => { const a = end(k.roll)[0], e = asks.get(k.roll), h = a !== was && el('h3', was = a); return h ? [h, e] : [e]; })); into.scrollTop = at; size(); };
+    if (q.length) put(queue.querySelector('span'), 'textContent', !q.some((k, i) => k.batch && q.some((x, j) => j > i && x.batch === k.batch)) ? 'Are they here?' : q.every(k => k.batch === q[0].batch) ? 'Add one, all join' : 'Add one per batch');
     if (q.length) put(queue.querySelector('b'), 'textContent', `${q.length} ${q.every(k => k.unlisted) ? 'not on the class list' : "couldn't scan"}`);
     if (fresh.length) {
       const from = fresh.map(k => cells.get(k.roll)?.getBoundingClientRect());
@@ -485,13 +486,24 @@
   /* The wrong class on the screen. The same computer goes on with the right one, and nobody stays in the wrong one. */
   const filling = l => { $('.side').classList.toggle('joins', !!l.joins); $('#join').hidden = !l.joins; };
   // Many who scan but aren't on this list, and almost nobody who is: then it asks by itself, once.
-  const doubt = (l, n = 0) => { if (l.joins || l.sure || shut || calling || l.m.busy || l.ending) return; const odd = Math.max(n, [...l.asked.values()].filter(k => k.open && k.unlisted).length); if (odd < 5 || l.m.count * 3 > odd) return; l.sure = true; wrong(l, true); };
+  const doubt = (l, n = 0) => {
+    if (l.joins || l.sure || shut || calling || l.m.busy || l.ending) return; const odd = Math.max(n, [...l.asked.values()].filter(k => k.open && k.unlisted).length);
+    if (l.by_scan ? !elsewhere(l, odd) : odd < 5 || l.m.count * 3 > odd) return; l.sure = true; wrong(l, true);
+  };
+  // In a class that fills by scanning, many new students are normal. What tells is that almost nobody from before has come, once
+  // there was time to scan.
+  const before = l => l.m.students.filter(s => !l.fresh.includes(s.roll)), back = l => before(l).filter(s => l.m.of(s.roll).present).length;
+  function elsewhere(l, odd) {
+    const old = before(l).length, came = back(l), n = odd + l.fresh.length, secs = l.off === null ? 0 : (performance.now() + l.off - new Date(l.started_at)) / 1000;
+    return old >= 5 && came * 10 <= old && (n >= 20 ? secs > (came ? 120 : 60) : n >= 8 && !came && secs > 150);
+  }
   async function wrong(l, many) {
     const b = (text, v, soft = '') => el('button.btn' + soft, { type: 'button', onclick: () => shut(v) }, text), keep = b('Keep going', false, '.soft'), p = el('p');
     // With nobody in it yet, there is nothing to lose and nothing to ask.
     if (many || l.m.count) {
       const asked = beside('Wrong class?', el('h1', 'Wrong class?'), p, el('div.acts', b('Switch class', true), keep));
-      refresh = () => { const n = l.joins ? l.m.students.length : l.m.count; p.textContent = l.joins ? `${n} joined ${l.class}. Switching takes them out again.` : many ? `Most of these students aren't in ${l.class}.` : `${n} ${n === 1 ? 'is' : 'are'} marked present in ${l.class}. This session will be archived.`; };
+      refresh = () => { const n = l.joins ? l.m.students.length : l.m.count; p.textContent = l.joins ? `${n} joined ${l.class}. Switching takes them out again.` : many && l.fresh.length ? `${l.fresh.length} new here, but ${back(l) ? 'almost ' : ''}nobody from earlier sessions of ${l.class}. Switching takes the new ones out again.`
+        : many ? `Most of these students aren't in ${l.class}.` : `${n} ${n === 1 ? 'is' : 'are'} marked present in ${l.class}. This session will be archived${l.fresh.length ? `, and the ${l.fresh.length} who joined in it leave the class again` : ''}.`; };
       refresh(); keep.focus(); if (!await asked || l.dead) return;
     }
     const free = NT.spin($('#end')); l.ending = true;

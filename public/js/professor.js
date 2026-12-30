@@ -148,7 +148,7 @@
         el('span', share(s.present, s.total)), el('div', el('i', { style: `height:${100 * s.present / (s.total || 1)}%` })), el('span.mut', date(s.started_at)))))) : '', ...table.body);
     }
     function students() {
-      if (!c.students.length) return body.replaceChildren(NT.nothing('people', c.by_scan ? 'Students join by scanning' : 'No students yet', c.by_scan ? 'Everyone who scans the first session joins this class.' : 'Upload your class list, or pick students from the college list.', el('button.btn' + (c.by_scan ? '.soft' : ''), { onclick: () => add(c) }, c.by_scan ? 'Add a list instead' : 'Add students')));
+      if (!c.students.length) return body.replaceChildren(NT.nothing('people', c.by_scan ? 'Students join by scanning' : 'No students yet', c.by_scan ? 'Everyone who scans the first session joins. Later, so can anyone from the same batch.' : 'Upload your class list, or pick students from the college list.', el('button.btn' + (c.by_scan ? '.soft' : ''), { onclick: () => add(c) }, c.by_scan ? 'Add a list instead' : 'Add students')));
       const is = { all: () => true, low: s => below(s.present, s.held), none: s => !s.joined };
       const t = NT.table({ memo: memo.students, rows: c.students, place: 'Name or roll number', none: 'No students here.', find: s => s.roll + ' ' + s.name, open: s => student(c, s, () => { filters(); t.redraw(); }), cols: small ? [{ h: 'Name', v: s => two(s.name, [s.roll, !s.joined && ', no passkey']) }, { h: '', v: s => (s.held ? two(exact(s.present, s.held), `${s.present} of ${s.held}`, '.r' + (below(s.present, s.held) ? '.low' : '')) : '') }, { h: '', v: () => el('i.chev', { svg: 'left' }) }] : [
         { h: 'Roll number', v: s => s.roll, s: s => s.roll }, { h: 'Name', v: s => s.name, s: s => s.name }, { h: 'Present', v: s => (s.held ? `${s.present} of ${s.held}` : ''), s: s => s.present, c: 'mid' },
@@ -156,7 +156,9 @@
         { h: 'Passkey', s: s => (s.joined ? +new Date(s.passkey_at) : null), v: s => (s.joined ? el('span.key', { svg: 'key' }, 'Set up ' + date(s.passkey_at)) : el('span.mut', 'Not set up')) },
         { h: '', r: 1, v: s => (s.joined ? el('button.rev', { type: 'button', 'aria-label': `Revoke ${s.name}'s passkey`, onclick: () => revoke(c, s, () => { filters(); t.redraw(); }) }, 'Revoke') : '') }] });
       const slot = el('span.slot'), filters = () => { const n = k => c.students.filter(is[k]).length; slot.replaceChildren(group('Which students', [['all', 'All'], ['low', `Below ${min}%: ${n('low')}`], ['none', `No passkey: ${n('none')}`]], show, v => { show = v; filters(); })); t.filter(is[show]); };
-      filters(); bar.append(...(small ? [t.search, el('button.btn.soft', { onclick: () => add(c) }, { svg: 'plus' }, 'Add'), slot] : [slot, t.search, el('button.btn.soft', { onclick: () => add(c) }, { svg: 'plus' }, 'Add')])); body.replaceChildren(...t.body);
+      // They can still come in by themselves, until the professor would rather be asked.
+      const scans = c.by_scan && el('p.mut.byline', 'New students can join by scanning if their batch is already here. ', el('button.link', { type: 'button', onclick: async e => { const free = spin(e.currentTarget), put = on => api('/classrooms/' + c.id, { method: 'PATCH', body: { by_scan: on } }); try { await put(false); toast('New students have to ask now', { text: 'Undo', run: () => put(true).then(route, x => toast(x.message)) }); await route(); } catch (x) { toast(x.message); free(); } } }, 'Turn off'));
+      filters(); bar.append(...(small ? [t.search, el('button.btn.soft', { onclick: () => add(c) }, { svg: 'plus' }, 'Add'), slot] : [slot, t.search, el('button.btn.soft', { onclick: () => add(c) }, { svg: 'plus' }, 'Add')])); body.replaceChildren(...[scans, ...t.body].filter(Boolean));
     }
     paint();
     const anew = async () => { try { const n = say(await api('/classrooms/' + id)); if (location.hash === hash && n !== was && !busy()) route(); } catch (x) { if (x.status === 404 && location.hash === hash && !busy()) route(); } };
@@ -213,7 +215,7 @@
     const turn = async (on, b, out) => { const free = b ? spin(b) : () => {}; try { const r = await api(`/sessions/${id}/counts`, { body: { counts: on, out } }); toast(on ? 'This session counts for everyone' + (r.back ? `, and ${many(r.back, 'student')} ${r.back === 1 ? 'is' : 'are'} back` : '') : 'Session archived' + (r.out ? `, ${many(r.out, 'student')} removed` : ''), on ? null : { text: 'Undo', run: () => turn(true) }); await route(); } catch (x) { toast(x.message); free(); } };
     const away = el('button', { onclick: async () => {
       // Whoever joined in a session that was never this class's leaves with it.
-      const n = s.joined, box = el('input', { type: 'checkbox' }), text = 'It stops counting for every student. Nothing is deleted, and you can restore it here at any time.'; box.checked = !!(s.joins && s.alone);
+      const n = s.joined, box = el('input', { type: 'checkbox' }), text = 'It stops counting for every student. Nothing is deleted, and you can restore it here at any time.'; box.checked = !!(s.joins && s.alone || s.by_scan && !s.joins && !s.students.some(x => is(x) && !s.fresh.includes(x.roll)));
       const yes = await ask('Archive this session?', n ? el('div', el('p.mut', { style: 'margin-top:.6rem' }, text), el('label.check', box, el('span', n === 1 ? 'Also remove the student who joined in it' : `Also remove the ${n} students who joined in it`))) : text, [{ text: 'Cancel', kind: 'soft' }, { text: 'Archive', run: () => ({ out: n > 0 && box.checked }) }]); if (yes) turn(false, null, yes.out);
     } }, { svg: 'box' }, 'Archive this session');
     bar.append(slot, t.search);

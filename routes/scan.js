@@ -4,10 +4,10 @@ const { load, need, seal, unseal, cookies, setCookie } = require('../lib/auth');
 const { read } = require('../lib/qr');
 const { saveMarks, scanId, mine, classesOf, sessionsOf, spare } = require('../lib/sessions');
 const { minAttendance } = require('../lib/config');
-const device = require('../lib/device'), asks = require('../lib/asks'), { scanIn } = require('../lib/roster');
+const device = require('../lib/device'), asks = require('../lib/asks'), { scanIn, letIn } = require('../lib/roster');
 const r = require('express').Router();
 
-const lecture = id => one(`SELECT s.id, s.classroom_id, s.name, s.started_at, s.ended_at, s.qr_closes_at, s.joins, s.counts, c.name AS class_name, p.name AS professor FROM sessions s
+const lecture = id => one(`SELECT s.id, s.classroom_id, s.name, s.started_at, s.ended_at, s.qr_closes_at, s.joins, s.counts, c.by_scan, c.name AS class_name, p.name AS professor FROM sessions s
   JOIN classrooms c ON c.id = s.classroom_id JOIN professors p ON p.id = c.professor_id WHERE s.id = $1`, [id]);
 // at is when the scan reached the server. A lecture that ended after that still counts it, but not one that was taken back.
 const stillOpen = (s, at) => s && s.counts !== false && at <= +s.qr_closes_at && (!s.ended_at || at <= +s.ended_at);
@@ -17,8 +17,11 @@ async function recordScan(session, student, at) {
   if (!stillOpen(s, at)) return { result: 'closed' };
   const show = { class: s.class_name, professor: s.professor, session: s.id, room: s.classroom_id };
   const before = await one('SELECT present, source, marked_at FROM attendance WHERE session_id = $1 AND roll = $2', [s.id, student.roll]);
-  const joined = !before && s.joins; if (joined && !await scanIn(s.id, student.id)) return { result: 'closed' };
-  if (!before && !joined) { asks.strange(s.id, student.id); return { result: 'not-listed', ...show, ask: seal('ask', { session: s.id, student: student.id, until: Date.now() + 3 * 3600e3 }) }; }
+  if (!before && s.joins && !await scanIn(s.id, student.id)) return { result: 'closed' };
+  const joined = !before && (s.joins || s.by_scan && await letIn(s.id, student.id));
+  // Two scans at the same moment: the other one let them in.
+  const here = before || joined || s.by_scan && await one('SELECT 1 FROM attendance WHERE session_id = $1 AND roll = $2', [s.id, student.roll]);
+  if (!here) { asks.strange(s.id, student.id); return { result: 'not-listed', ...show, ask: seal('ask', { session: s.id, student: student.id, until: Date.now() + 3 * 3600e3 }) }; }
   const [m] = await saveMarks(s.id, [{ id: scanId(s.id, student.roll), roll: student.roll, present: true }], { source: 'scan', id: student.id });
   if (!m) return { result: 'closed' }; // taken back at this very moment
   const now = await one('SELECT name, present, source, marked_at FROM attendance WHERE session_id = $1 AND roll = $2', [s.id, student.roll]);
@@ -47,12 +50,15 @@ r.get('/my/now', need('student', 'setup'), h(req => q(`SELECT c.name, a.present,
 /* Sitting in class, but the camera, the passkey or the class list is in the way */
 // The session is never taken from what the page says: it is the one whose QR they scanned, or one of their own classes running now.
 r.post('/my/request', need('student', 'setup'), h(async req => {
-  const u = req.user, why = ['camera', 'scan', 'passkey', 'list'].includes(req.body.why) ? req.body.why : 'scan';
-  const t = unseal('ask', req.body.ask), held = unseal('scan', cookies(req).nt_scan); let session = t?.student === u.id ? t.session : null;
+  const u = req.user; let why = ['camera', 'scan', 'passkey', 'list'].includes(req.body.why) ? req.body.why : 'scan';
+  const t = unseal('ask', req.body.ask); if (t?.student !== u.id && why === 'list') why = 'scan'; // only a scan by their own login shows that
+  const held = unseal('scan', cookies(req).nt_scan); let session = t?.student === u.id ? t.session : null;
   if (!session && held) { const s = await lecture(held.session); if (s && (!s.ended_at || held.at <= +s.ended_at)) session = s.id; }
   const scanned = !!session;
   if (!session) session = (await one(`SELECT s.id FROM sessions s JOIN attendance a ON a.session_id = s.id AND a.roll = $1 WHERE s.ended_at IS NULL ORDER BY a.present, s.started_at DESC LIMIT 1`, [u.roll]))?.id;
   if (scanned && !await lecture(session)) return { state: 'gone' }; // the wrong class was on the screen, and nothing of it is kept
+  // Meanwhile someone of their batch was let in. Then their scan is enough.
+  if (t?.student === u.id && await letIn(session, u.id)) { asks.known(session, [u.id]); await saveMarks(session, [{ id: scanId(session, u.roll), roll: u.roll, present: true }], { source: 'scan', id: u.id }); }
   if (!session) fail(409, 'None of your classes is taking attendance right now.', 'none');
   await q('INSERT INTO mark_requests (student_id, session_id, why, scanned) VALUES ($1,$2,$3,$4) ON CONFLICT (session_id, student_id) DO UPDATE SET scanned = mark_requests.scanned OR excluded.scanned', [u.id, session, why, scanned]);
   return one(`${asks.SEE} WHERE k.student_id = $1 AND k.session_id = $2`, [u.id, session]);

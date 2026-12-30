@@ -105,7 +105,7 @@ const Enroll = (() => {
     }
     // No list at all. It is theirs to choose, and never happens by itself.
     function scan() {
-      box.replaceChildren(seg, el('div.byscan', el('span.badge', { svg: 'scan' }), el('b', 'Everyone who scans the first session joins'), el('p.mut', 'After that, anyone new has to ask, and you decide.')), err); label('Use this', true);
+      box.replaceChildren(seg, el('div.byscan', el('span.badge', { svg: 'scan' }), el('b', 'Everyone who scans the first session joins'), el('p.mut', 'Later, anyone from the same batch can join by scanning too. Others have to ask, and you decide.')), err); label('Use this', true);
     }
     function paint() { err.textContent = ''; seg.childNodes.forEach((b, i) => b.setAttribute('aria-pressed', String(how === ways[i][0]))); backBtn().textContent = 'Cancel'; ({ csv, list, scan })[how](); }
 
@@ -113,7 +113,7 @@ const Enroll = (() => {
       if (how === 'scan') { await api('/classrooms/' + c.id, { method: 'PATCH', body: { by_scan: true } }); return { scan: true }; }
       if (how === 'list' && step === 1) { step = 2; setTimeout(paint); return false; }
       const rolls = how === 'list' ? [...picked] : got.students.map(s => s.roll);
-      return drop && how === 'csv' ? api(`/classrooms/${c.id}/students`, { method: 'PUT', body: { students: got.students, missed } }) : api(`/classrooms/${c.id}/students`, { body: { rolls, missed } });
+      return drop && how === 'csv' ? api(`/classrooms/${c.id}/students`, { method: 'PUT', body: { students: got.students, missed } }) : api(`/classrooms/${c.id}/students`, { body: { rolls, missed, file: how === 'csv' } });
     } }], 'tall');
     paint(); const r = await asking;
     if (r) toast(r.scan ? 'Students join by scanning' : r.removed ? `${many(r.added, 'student')} added, ${r.removed} removed` : `${many(r.added, 'student')} added`);

@@ -15,7 +15,7 @@ test('sessions that can still be missed, checked by counting', () => {
 });
 
 test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local database whose name contains "test"' }, async t => {
-  const db = require('../lib/db'), { build } = require('../server'), qr = require('../lib/qr'), Phone = require('./phone'), codes = require('../lib/mail').capture();
+  const asks = require('../lib/asks'), db = require('../lib/db'), { build } = require('../server'), qr = require('../lib/qr'), Phone = require('./phone'), codes = require('../lib/mail').capture();
   db.connect(url);
   await db.q('DROP SCHEMA public CASCADE'); await db.q('CREATE SCHEMA public'); await db.q(fs.readFileSync(path.join(__dirname, '../schema.sql'), 'utf8'));
   await db.q('DROP TABLE report_images, reports, admin_log, mark_requests'); await db.q('ALTER TABLE professors DROP COLUMN seen_at'); await db.q('ALTER TABLE students DROP COLUMN tester'); await db.q('ALTER TABLE classrooms DROP COLUMN by_scan; ALTER TABLE roster DROP COLUMN joined_in, DROP COLUMN missed; ALTER TABLE sessions DROP COLUMN joins, DROP COLUMN took_out'); for (let i = 0; i < 2; i++) await require('../lib/upgrade')(); // the live database got this table later, and every start asks again
@@ -307,6 +307,35 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     for (const p of fresh) await ok(prof('/requests/' + (await asking(p, two)).id, { approve: true })); await stop(two);
     assert.deepEqual([await came(os, first[0]), await came(os, first[4]), await came(os, fresh[0])], ['2 of 2', '1 of 2', '1 of 2']); const day = (await info(os)).sessions[0]; assert.deepEqual([day.present, day.total], [8, 100]);
     await wipe(os, plain);
+  });
+  await t.test('later on, whoever has a batchmate in a class that fills by scanning joins by scanning, and others ask', async () => {
+    const cse = people.slice(0, 80), ece = people.slice(80, 100), ai = people.slice(100, 104), c = await klass('By batch'), batch = (l, b, sp = null) => db.q("UPDATE students SET program = 'B.Tech', branch = $2, specialization = $3, admission_year = 2024 WHERE roll = ANY($1)", [l.map(p => p.roll), b, sp]);
+    await batch(cse, 'CSE'); await batch(ece, 'ECE'); await batch(ai, 'CSE', 'AI-ML'); await ok(prof('/classrooms/' + c, { by_scan: true }, 'PATCH')); const list = async () => (await info(c)).students.map(s => s.roll), look = async s => ok(prof('/sessions/' + s)), state = async p => (await ok(p.b('/my/request'))).request?.state;
+    // Day 1: 20 come. One without a phone is added by hand meanwhile, and that does not stop anyone else from joining.
+    const one = await begin(c); await ok(prof(`/classrooms/${c}/students`, { rolls: [cse[79].roll] })); assert.equal((await info(c)).by_scan, true); assert.ok((await all(cse.slice(0, 20), one)).every(r => r.joined)); await ok(prof(`/sessions/${one}/marks`, { marks: [{ id: randomUUID(), roll: cse[79].roll, present: true }] })); await stop(one);
+    // Day 2: 50 new ones of the same batch at once, twice each. No requests, and day 1 counts as absent.
+    const two = await begin(c), fifty = cse.slice(20, 70), t0 = Date.now(), got = await all([...fifty, ...fifty], two); t.diagnostic(`50 join by their batch, twice each: ${Date.now() - t0} ms`); assert.ok(got.every(r => /present|already/.test(r.result))); await all(cse.slice(0, 15), two);
+    let l = await look(two); assert.deepEqual([l.joins, l.by_scan, l.fresh.length, l.joined, l.students.length, l.marks.length], [false, true, 50, 50, 71, 65]); assert.deepEqual([await came(c, cse[79])], ['1 of 1']); assert.equal((await ok(prof('/requests?session=' + two))).length, 0);
+    // Another batch, and a specialization of its own, has to ask. Three ask, two only scan, and one asks because of the camera.
+    const asked = []; for (const p of ece.slice(0, 3)) asked.push(await asking(p, two)); for (const p of ece.slice(3, 5)) assert.equal((await ok(p.b('/scan', scan(two)))).result, 'not-listed'); const other1 = await asking(ai[0], two), no = await asking(ece[5], two); await ok(prof('/requests/' + no.id, { approve: false }));
+    const live = await ok(prof(`/sessions/${two}/live?from=9e15`)); assert.equal(live.strangers, 7); assert.deepEqual([...new Set(live.asks.map(k => k.batch))].sort(), ['B.Tech CSE AI-ML, 2024', 'B.Tech ECE, 2024']);
+    // One approved lets in the rest of that batch who scanned, but nobody whose request was rejected and no other batch.
+    assert.equal((await ok(prof('/requests/' + asked[0].id, { approve: true }))).more, 4); assert.deepEqual([await state(ece[0]), await state(ece[1]), await state(ece[5]), await state(ai[0])], ['present', 'present', 'refused', 'waiting']); l = await look(two); assert.equal(l.marks.filter(m => ece.slice(1, 5).some(p => p.roll === m[0]) && m[1] === 1 && m[2] === 's').length, 4); assert.ok(!(await list()).includes(ece[5].roll)); assert.equal((await prof('/requests/' + asked[1].id, { approve: false })).status, 409, 'already in');
+    // From now on their batch joins by scanning. The rejected one still has to ask.
+    assert.ok((await all([ece[6]], two))[0].joined); assert.equal((await ok(ece[5].b('/scan', scan(two)))).result, 'not-listed'); await stop(two); assert.deepEqual([await came(c, cse[25]), await came(c, ece[1]), await came(c, cse[16])], ['1 of 2', '1 of 2', '1 of 2']);
+    // Someone who first comes much later joins too. Someone the professor removed does not, and asks.
+    await ok(prof(`/classrooms/${c}/students/remove`, { rolls: [cse[0].roll] })); const three = await begin(c); assert.ok((await all([cse[75]], three))[0].joined); assert.equal(await came(c, cse[75]), '0 of 2'); const back = await asking(cse[0], three); assert.equal(back.state, 'waiting'); assert.equal((await ok(prof('/requests/' + back.id, { approve: true }))).more, 0);
+    // Scanned before their batch was in, and asking only after: the scan is enough. Two approvals at the same moment do not block each other.
+    const early = await ok(ai[1].b('/scan', scan(three))), x = await asking(ai[2], three), y = await asking(ai[3], three); asks.known(three, (await db.q('SELECT id FROM students WHERE roll = $1', [ai[1].roll])).map(s => s.id)); assert.deepEqual((await Promise.all([x, y].map(k => prof('/requests/' + k.id, { approve: true })))).map(r => r.status).sort(), [200, 409]);
+    const late = await ok(ai[1].b('/my/request', { why: 'list', ask: early.ask })); assert.equal(late.state, 'present'); await stop(three); assert.equal(await came(c, ai[1]), '1 of 3');
+    // The wrong class: a section of the same batch joins, and switching takes out only them.
+    const n = (await list()).length, four = await begin(c); await all(cse.slice(70, 75), four); assert.equal((await list()).length, n + 5); assert.deepEqual(await ok(prof(`/sessions/${four}/switch`, {})), { out: 5 }); assert.equal((await list()).length, n);
+    // Taken out like that is not removed by the professor: next time they join by scanning.
+    const five = await begin(c); assert.ok((await all([cse[70]], five))[0].joined);
+    // An uploaded list decides from then on, also while a session runs.
+    await ok(prof(`/classrooms/${c}/students`, { rolls: [cse[71].roll], file: true })); assert.equal((await info(c)).by_scan, false); const shut = await asking(cse[72], five); assert.equal((await ok(prof(`/sessions/${five}/live?from=9e15`))).asks[0].batch, undefined); const also = await asking(cse[73], five); assert.equal((await ok(prof('/requests/' + shut.id, { approve: true }))).more, 0); assert.equal(await state(cse[73]), 'waiting'); assert.equal(also.state, 'waiting'); await stop(five); await wipe(c);
+    // A list chosen for an empty class instead of scanning decides as well.
+    const d = await klass('List instead'); await ok(prof('/classrooms/' + d, { by_scan: true }, 'PATCH')); await ok(prof(`/classrooms/${d}/students`, { rolls: [cse[0].roll] })); assert.equal((await info(d)).by_scan, false); await wipe(d); await db.q('UPDATE students SET program = NULL, branch = NULL, specialization = NULL, admission_year = NULL');
   });
   await t.test('someone who joins late has the sessions held before as absent, unless the professor says no', async () => {
     const list = people.slice(0, 9), [extra, late, moved, twice, sheet] = people.slice(10, 15), c = await klass('Networks', list), R = `/classrooms/${c}/students`, days = [];
