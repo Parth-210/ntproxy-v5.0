@@ -203,21 +203,23 @@
   /* The student's camera: a drawn classroom, held by a slightly unsteady hand. The real camera is never asked for. */
   if (ROLE === 'student') {
     if (!/android|iphone|ipad|ipod/i.test(navigator.userAgent)) Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36' });
-    let ready = Infinity; const code = 'EXAMPLE'.padEnd(35, '0');
+    let ready = Infinity, seen; const code = 'EXAMPLE'.padEnd(35, '0');
     function camera() {
-      const c = document.createElement('canvas'), g = c.getContext('2d'), W = c.width = 720, H = c.height = 1440, box = (x, y, w, h, f) => { g.fillStyle = f; g.fillRect(x, y, w, h); }; let on = true;
+      const c = document.createElement('canvas'), g = c.getContext('2d'), W = c.width = 720, H = c.height = 1440, box = (x, y, w, h, f) => { g.fillStyle = f; g.fillRect(x, y, w, h); }, t0 = Date.now(); let on = true;
       const qrs = EXAMPLE.qr.map(({ size, bits }) => { const b = atob(bits), q = document.createElement('canvas'), z = q.getContext('2d'); q.width = q.height = size; z.fillStyle = '#e9eef2'; z.fillRect(0, 0, size, size); z.fillStyle = '#10212c'; for (let i = 0; i < size * size; i++) if (b.charCodeAt(i >> 3) >> (7 - (i & 7)) & 1) z.fillRect(i % size, i / size | 0, 1, 1); return q; });
       const draw = () => {
         const t = Date.now() / 1000; g.setTransform(1, 0, 0, 1, 0, 0); const wall = g.createLinearGradient(0, 0, 0, H); wall.addColorStop(0, '#3b444b'); wall.addColorStop(.62, '#59636a'); wall.addColorStop(.63, '#2c3338'); wall.addColorStop(1, '#14191c'); g.fillStyle = wall; g.fillRect(0, 0, W, H);
-        g.translate(W / 2 + 9 * Math.sin(t * 1.1) + 4 * Math.sin(t * 2.7), H / 2 + 8 * Math.cos(t * .9) + 3 * Math.sin(t * 3.1)); g.rotate(.012 * Math.sin(t * .8));
+        g.translate(W / 2 + 9 * Math.sin(t * 1.1) + 4 * Math.sin(t * 2.7), H / 2 + 8 * Math.cos(t * .9) + 3 * Math.sin(t * 3.1)); g.rotate(.012 * Math.sin(t * .8)); const m = g.getTransform(); seen = [[-262, -222], [12, -222], [12, 52], [-262, 52]].map(([x, y]) => ({ x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f }));
         g.shadowColor = 'rgba(215,235,248,.5)'; g.shadowBlur = 70; box(-290, -250, 580, 330, '#e9eef2'); g.shadowBlur = 0; g.imageSmoothingEnabled = false; g.drawImage(qrs[Math.floor(t / 1.5) % qrs.length], -262, -222, 274, 274);
-        g.fillStyle = '#10212c'; g.font = '600 24px Inter,sans-serif'; g.fillText('Operating Systems', 36, -186); g.font = '700 58px Inter,sans-serif'; g.fillText(String(Math.min(31, 12 + Math.floor(t % 40))), 36, -110); g.font = '500 20px Inter,sans-serif'; g.fillStyle = '#5b6b75'; g.fillText('joined', 36, -80); box(36, -56, 220, 9, '#cfd9df'); box(36, -56, 150, 9, '#2a9fe0');
+        g.fillStyle = '#10212c'; g.font = '600 24px Inter,sans-serif'; g.fillText('Operating Systems', 36, -186); g.font = '700 58px Inter,sans-serif'; g.fillText(String(Math.min(31, 12 + Math.floor((Date.now() - t0) / 1000))), 36, -110); g.font = '500 20px Inter,sans-serif'; g.fillStyle = '#5b6b75'; g.fillText('joined', 36, -80);
         for (let r = 0; r < 3; r++) for (let i = 0; i < 6; i++) { const x = -400 + i * 160 + (r % 2) * 80, y = 245 + r * 165, k = 1 + r * .35; g.fillStyle = ['#20272b', '#191f22', '#101416'][r]; g.beginPath(); g.arc(x, y, 34 * k, 0, 7); g.fill(); g.beginPath(); g.ellipse(x, y + 112 * k, 68 * k, 82 * k, 0, 0, 7); g.fill(); }
       };
       draw(); const run = setInterval(() => (on ? draw() : clearInterval(run)), 40), s = c.captureStream(25), t = s.getVideoTracks()[0], stop = t.stop.bind(t); t.stop = () => { on = false; stop(); }; ready = Date.now() + 4200; return s;
     }
     own(navigator, 'mediaDevices', { getUserMedia: async () => camera() });
-    own(window, 'BarcodeDetector', class { static async getSupportedFormats() { return ['qr_code']; } async detect() { await new Promise(r => setTimeout(r, 40)); return Date.now() > ready ? [{ rawValue: location.origin + '/s#' + code }] : []; } });
+    // The drawn code is close enough, so nothing looks for it to zoom in.
+    const Real = window.Worker; own(window, 'Worker', function (u, o) { return /finder/.test(u) ? { postMessage() { setTimeout(() => this.onmessage?.({ data: { hot: 0, lit: 0 } }), 40); }, terminate() {} } : new Real(u, o); });
+    own(window, 'BarcodeDetector', class { static async getSupportedFormats() { return ['qr_code']; } async detect() { await new Promise(r => setTimeout(r, 40)); return Date.now() > ready ? [{ rawValue: location.origin + '/s#' + code, cornerPoints: seen }] : []; } });
   }
 
   // Says what this is, wherever it is not already said around it.
