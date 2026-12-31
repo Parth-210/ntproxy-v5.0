@@ -98,7 +98,7 @@ r.get('/people/students/:id', h(async req => {
 }));
 // Everything about one professor. Their projector password is never shown, only whether it is set.
 r.get('/people/professors/:id', h(async req => {
-  const pid = id(req.params.id), p = await one(`SELECT p.id, p.name, p.email, p.active, p.self_added, (p.projector_key IS NOT NULL) AS password, greatest(p.seen_at, (SELECT max(s.started_at) FROM sessions s JOIN classrooms c ON c.id = s.classroom_id WHERE c.professor_id = p.id)) AS seen_at FROM professors p WHERE p.id = $1`, [pid]) || fail(404, 'This professor is not on the list.');
+  const pid = id(req.params.id), p = await one(`SELECT p.id, p.name, p.email, p.active, p.self_added, (p.email LIKE '%@iiitsurat.ac.in') AS college, (p.projector_key IS NOT NULL) AS password, greatest(p.seen_at, (SELECT max(s.started_at) FROM sessions s JOIN classrooms c ON c.id = s.classroom_id WHERE c.professor_id = p.id)) AS seen_at FROM professors p WHERE p.id = $1`, [pid]) || fail(404, 'This professor is not on the list.');
   const [classes, sessions, held] = await Promise.all([rooms('c.professor_id = $1', [pid]), q(short('c.professor_id = $1'), [pid]), one('SELECT count(*)::int AS n FROM sessions s JOIN classrooms c ON c.id = s.classroom_id WHERE c.professor_id = $1', [pid])]);
   return { ...p, classes, sessions: sessions.slice(0, 8), held: held.n };
 }));
@@ -210,6 +210,20 @@ r.put('/registering', h(req => tx(async run => {
 r.post('/people/professors/:id/confirm', h(req => tx(async run => {
   const [p] = await run('UPDATE professors SET self_added = FALSE WHERE id = $1 AND self_added RETURNING id, name', [id(req.params.id)]);
   if (p) await note(run, req.user, 'people', 'Confirmed professor', p.name, null, 'professors=' + p.id); return { ok: true };
+})));
+// Deleted for good, as if they had never been here: their login, their classes with every session and mark, and each line in the
+// history about them. Only for emails from outside the college. The same email can then register again.
+r.delete('/people/professors/:id', h(req => tx(async run => {
+  const pid = id(req.params.id), [p] = await run('SELECT id, name, email FROM professors WHERE id = $1 FOR UPDATE', [pid]); if (!p) fail(404, 'This professor is not on the list.');
+  if (p.email.endsWith('@iiitsurat.ac.in')) fail(400, 'Only professors with an email from outside the college can be deleted. Turn this one off instead.');
+  await run(`DELETE FROM logins WHERE role = 'professor' AND user_id = $1`, [pid]); await run('DELETE FROM email_codes WHERE email = $1', [p.email]);
+  const rooms = (await run('SELECT id FROM classrooms WHERE professor_id = $1 FOR UPDATE', [pid])).map(c => c.id), gone = (await run('DELETE FROM sessions WHERE classroom_id = ANY($1::bigint[]) RETURNING id', [rooms])).map(s => s.id);
+  await run('DELETE FROM admin_log WHERE link = ANY($1)', [['professors=' + pid, ...rooms.map(c => 'classrooms=' + c), ...gone.map(s => 'lectures=' + s)]]);
+  // A class that was deleted before has no link in the history, only its professor's name.
+  await run(`DELETE FROM admin_log WHERE type = 'classes' AND link IS NULL AND right(about, char_length($1) + 2) = ', ' || $1 AND NOT EXISTS (SELECT 1 FROM professors WHERE name = $1 AND id <> $2)`, [p.name, pid]);
+  await run('DELETE FROM classrooms WHERE id = ANY($1::bigint[])', [rooms]); await run('DELETE FROM reset_requests WHERE professor_id = $1', [pid]);
+  await run(`DELETE FROM reports WHERE role = 'professor' AND user_id = $1 OR lower(btrim(contact)) = $2`, [pid, p.email]);
+  await run('DELETE FROM professors WHERE id = $1', [pid]); return { ok: true };
 })));
 // Turning someone off signs them out everywhere and keeps every record.
 r.post('/people/:kind/:id/active', h(async req => {

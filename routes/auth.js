@@ -88,7 +88,7 @@ r.post('/code/verify', h(async (req, res) => {
   if (sha(id + code) !== c.code_hash) fail(400, c.tries < 5 ? `That code isn't right. ${5 - c.tries} ${c.tries === 4 ? 'try' : 'tries'} left.` : 'Too many wrong tries. Ask for a new code.', c.tries < 5 ? 'wrong' : 'expired');
   const who = await find(c.email) || await fresh(c.email) || fail(403, 'This account is no longer active.');
   if (id[0] !== '8' && await digitsFor(c.email, who.role) === 8) fail(400, 'This code has expired. Ask for a new one.', 'expired');
-  if (who.fresh) who.id = (await one('INSERT INTO professors (name, email, self_added) VALUES ($1,$2,TRUE) ON CONFLICT (email) DO UPDATE SET email = excluded.email RETURNING id', [named(req.body.name), c.email])).id;
+  if (who.fresh) who.id = (await one('INSERT INTO professors (name, email, self_added) VALUES ($1,$2,$3) ON CONFLICT (email) DO UPDATE SET email = excluded.email RETURNING id', [named(req.body.name), c.email, !college(c.email)])).id;
   // It works for one more minute, only in the page that asked for it, in case this answer gets lost on the way.
   await q(`UPDATE email_codes SET tries = tries - 1, expires_at = LEAST(expires_at, now() + interval '1 minute') WHERE id = $1`, [id]);
   if (who.role === 'professor') welcome(who.id).catch(e => console.error('Welcome email failed:', e.message));

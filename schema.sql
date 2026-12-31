@@ -20,7 +20,7 @@ CREATE TABLE professors (
   projector_sealed TEXT, -- the same password, encrypted, so its professor can read it on their page
   seen_at TIMESTAMPTZ, -- last login, or last day of use
   active BOOLEAN NOT NULL DEFAULT TRUE,
-  self_added BOOLEAN NOT NULL DEFAULT FALSE, -- registered by logging in with a college email that was not on the list, and no admin has confirmed them yet
+  self_added BOOLEAN NOT NULL DEFAULT FALSE, -- registered by logging in with an email from outside the college, and no admin has confirmed them yet
   welcomed BOOLEAN NOT NULL DEFAULT FALSE, -- the welcome email went out, after their first login
   put_aside JSONB, -- an admin rejected them: the sessions and classes that were archived with them, to bring back if they are let in again
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
