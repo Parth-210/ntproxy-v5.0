@@ -83,7 +83,7 @@ const Enroll = (() => {
     async function list() {
       if (!college) {
         const wait = el('div'); box.replaceChildren(seg, wait); label('Add students', false); const ready = NT.loading(wait, 5);
-        try { college = (await api('/college-list')).filter(s => !here.has(s.roll)); } catch (x) { ready(); wait.replaceChildren(NT.nothing('x', 'The college list did not load', x.message, el('button.btn.soft', { type: 'button', onclick: paint }, 'Try again'))); return; }
+        try { college = (await api('/college-list')).filter(s => !here.has(s.roll)); } catch (x) { ready(); wait.replaceChildren(x.code === 'new' ? NT.nothing('people', 'Not open to you yet', x.message) : NT.nothing('x', 'The college list did not load', x.message, el('button.btn.soft', { type: 'button', onclick: paint }, 'Try again'))); return; }
         ready(); if (how !== 'list') return;
       }
       if (step === 2) {

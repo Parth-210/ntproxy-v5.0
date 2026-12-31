@@ -12,6 +12,10 @@ const { dayTime, date } = require('../lib/time');
 const r = require('express').Router();
 const prof = need('professor', 'admin'), screen = need('professor', 'admin', 'projector');
 
+// Anyone can register as a professor. Until an admin confirms them, they only see students who came to them by scanning or asking.
+const isNew = async u => u.role === 'professor' && (await one('SELECT self_added FROM professors WHERE id = $1', [u.id])).self_added;
+const known = async u => { if (await isNew(u)) fail(403, 'Your account is new. You can do this once the college has confirmed it.', 'new'); };
+
 /* Class lists */
 // Only students on the college list can join a classroom, because only they can sign in and scan.
 const BATCH = `concat_ws(', ', NULLIF(concat_ws(' ', program, branch, specialization), ''), admission_year::text) AS batch`;
@@ -24,12 +28,13 @@ function rolls(v) {
   return [...new Set(v.map(x => { const roll = clean(typeof x === 'string' ? x : x?.roll); if (!ROLL.test(roll)) fail(400, `${roll.slice(0, 30) || 'A blank row'} is not a full roll number.`); return roll; }))].map(roll => ({ roll }));
 }
 r.post('/class-list/check', prof, h(async req => {
+  await known(req.user);
   const got = readClassList(req.body.csv);
   if (got.error) fail(400, got.error, 'file');
   if (got.students.length > MAX) fail(400, `This file has ${got.students.length} students. A classroom can hold up to ${MAX}.`, 'file');
   return { ...(await match(got.students)), problems: got.problems };
 }));
-r.get('/college-list', prof, h(() => q(`SELECT roll, name, ${BATCH} FROM students WHERE active ORDER BY roll`)));
+r.get('/college-list', prof, h(async req => (await known(req.user), q(`SELECT roll, name, ${BATCH} FROM students WHERE active ORDER BY roll`))));
 
 r.get('/classrooms', screen, h(req => q(`SELECT c.id, c.name, c.by_scan, (SELECT count(*)::int FROM roster WHERE classroom_id = c.id) AS students,
   (SELECT id FROM sessions WHERE classroom_id = c.id AND ended_at IS NULL) AS live, (SELECT max(started_at) FROM sessions WHERE classroom_id = c.id AND counts IS NOT FALSE) AS last
@@ -72,7 +77,7 @@ r.get('/overview', need('professor'), h(async req => {
 // On a classroom PC a professor without a class makes one by its name alone, and students join by scanning.
 r.post('/classrooms', need('professor', 'projector'), h(async req => {
   if (req.user.kind === 'projector') return one('INSERT INTO classrooms (professor_id, name, by_scan) VALUES ($1,$2,TRUE) RETURNING id, name, by_scan', [req.user.id, text(req.body.name, 80, 'The class name')]);
-  const name = text(req.body.name, 80, 'The classroom name'), { students } = await match(rolls(req.body.students || []));
+  if (req.body.students?.length) await known(req.user); const name = text(req.body.name, 80, 'The classroom name'), { students } = await match(rolls(req.body.students || []));
   return tx(async run => {
     const [c] = await run('INSERT INTO classrooms (professor_id, name) VALUES ($1,$2) RETURNING id, name', [req.user.id, name]);
     await join(run, c.id, students);
@@ -116,6 +121,7 @@ r.patch('/classrooms/:id', prof, h(async req => {
 // Whoever comes late was absent in the sessions held before, unless the professor says no: missed: false.
 // A new upload replaces the list. Lectures already held keep the list they had, and nobody joins a running one by scanning any more.
 r.put('/classrooms/:id/students', prof, h(async req => {
+  await known(req.user);
   const c = await S.classroom(req.user, id(req.params.id)), { students } = await match(rolls(req.body.students));
   if (!students.length) fail(400, 'The new list has no students from the college list.');
   return tx(async run => {
@@ -127,6 +133,7 @@ r.put('/classrooms/:id/students', prof, h(async req => {
   });
 }));
 r.post('/classrooms/:id/students', prof, h(async req => {
+  await known(req.user);
   const c = await S.classroom(req.user, id(req.params.id)), { students, unknown } = await match(rolls(req.body.rolls));
   if (!students.length) fail(400, 'None of these students are on the college list.');
   return tx(async run => {
@@ -159,8 +166,7 @@ r.delete('/classrooms/:id/students/:roll', prof, h(async req => {
 // Only for students on this professor's own list. Every reset is kept where admins see it.
 r.post('/classrooms/:id/students/:roll/reset-passkey', need('professor'), h(async req => {
   const c = await S.classroom(req.user, id(req.params.id));
-  // Someone who registered by themself could put any student in a class, so this waits until an admin knows them.
-  if ((await one('SELECT self_added FROM professors WHERE id = $1', [req.user.id])).self_added) fail(403, 'Your account is new. You can do this once the college has confirmed it.', 'new');
+  await known(req.user);
   return tx(async run => {
     const [s] = await run(`SELECT s.id FROM students s JOIN roster r ON r.roll = s.roll AND r.classroom_id = $1 JOIN passkeys k ON k.student_id = s.id WHERE s.roll = $2 FOR UPDATE OF s`, [c.id, clean(req.params.roll)]);
     if (!s) fail(404, 'This student has no passkey to reset.');
@@ -269,13 +275,13 @@ r.post('/sessions/:id/marks', screen, h(async req => {
 // Whoever has this number at the college but is not in this session. When some are of a batch already in the class, only those.
 // Letters narrow it, as in cs45, and the full roll number always finds its student.
 r.get('/sessions/:id/find', screen, h(async req => {
-  const s = await S.open(req.user, uuid(req.params.id)), k = /^([A-Z0-9]*?)0*(\d+)$/.exec(String(req.query.n || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20)); if (!k) return [];
+  const s = await S.open(req.user, uuid(req.params.id)), k = /^([A-Z0-9]*?)0*(\d+)$/.exec(String(req.query.n || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20)); if (!k || await isNew(req.user)) return [];
   const l = await q(`SELECT t.roll, t.name, EXISTS (SELECT 1 FROM roster r JOIN students m ON m.roll = r.roll WHERE r.classroom_id = $4 AND ${R.SAME}) AS near FROM students t WHERE t.active AND ltrim(substring(t.roll FROM '[0-9]+$'), '0') = $2 AND right(regexp_replace(t.roll, '[0-9]+$', ''), length($3::text)) = $3 AND NOT EXISTS (SELECT 1 FROM attendance a WHERE a.session_id = $1 AND a.roll = t.roll)
     ORDER BY near DESC, t.roll LIMIT 30`, [s.id, k[2], k[1], s.classroom_id]);
   return l.filter(x => x.near || !l[0].near).map(({ roll, name }) => ({ roll, name }));
 }));
 // They join the class and are present. How the class fills otherwise stays as it is.
-r.post('/sessions/:id/enroll', screen, h(req => tx(async run => {
+r.post('/sessions/:id/enroll', screen, h(async req => (await known(req.user), tx(async run => {
   const s = await S.open(req.user, uuid(req.params.id)), mark = uuid(req.body.id), reason = because(req); await run('SELECT 1 FROM classrooms WHERE id = $1 FOR NO KEY UPDATE', [s.classroom_id]);
   const [now] = await run('SELECT ended_at FROM sessions WHERE id = $1 FOR SHARE', [s.id]); if (!now || now.ended_at) fail(409, 'This session has ended.');
   const [t] = await run('SELECT id, roll, name FROM students WHERE active AND roll = $1', [clean(req.body.roll)]); if (!t) fail(404, 'This student is not on the college list.');
@@ -284,7 +290,7 @@ r.post('/sessions/:id/enroll', screen, h(req => tx(async run => {
   await run('INSERT INTO attendance (session_id, roll, name) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [s.id, t.roll, t.name]);
   await S.saveMarks(s.id, [{ id: mark, roll: t.roll, present: true }], { source: req.user.role, id: req.user.id, projector: req.user.kind === 'projector', reason }, run);
   asks.known(s.id, [t.id]); return { ok: true };
-})));
+}))));
 /* Requests from students who could not scan */
 r.get('/requests', prof, h(async req => { const s = req.query.session && await S.open(req.user, uuid(req.query.session)); return s ? asks.waiting('s.id = $1', [s.id]) : req.user.role === 'admin' ? asks.waiting() : asks.waiting('c.professor_id = $1', [req.user.id]); }));
 // Approved, it is an ordinary mark by whoever approved it. Someone missing from the class list joins it first, and in a class that

@@ -29,7 +29,7 @@
     const err = el('p.err', { role: 'alert', style: 'margin-top:.8rem' }, msg), box = el('input.field', { type: 'email', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'name@iiitsurat.ac.in', 'aria-label': 'College email', style: 'margin-top:1.75rem' }), b = el('button.btn.wide', 'Send code'); box.value = value;
     const send = async (email, again, name) => ({ ...await api('/code', { body: { email, again, name }, timeout: 30000 }), name, at: Date.now() });
     const next = c => mailbox(CodeStep(c, { done: choose, send: c => send(c.email, c.request, c.name), back: () => mail(c.email) }));
-    mailbox(el('h1', 'Projector login'), el('p.sub', 'Enter your college email to get a code'), el('form', { novalidate: true, onsubmit: async e => {
+    mailbox(el('h1', 'Projector login'), el('p.sub', 'Enter your email to get a code'), el('form', { novalidate: true, onsubmit: async e => {
       e.preventDefault(); const free = NT.spin(b); err.textContent = '';
       let v = box.value.trim().toLowerCase(); if (v && !v.includes('@')) v += '@iiitsurat.ac.in';
       try { next(await send(v)); } catch (x) { if (x.code === 'new') return mailbox(CodeStep.hello(v, { send: async name => next(await send(v, null, name)), back: () => mail(v) })); err.textContent = x.message; } finally { free(); }

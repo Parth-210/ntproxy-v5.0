@@ -4,6 +4,7 @@ const { q, one, tx } = require('../lib/db');
 const { h, fail, limiter, text } = require('../lib/http');
 const { signIn, signOut, stay, load, need, seal, unseal, cookies, setCookie, sha, codeFor, projectorKey, wantsProjector } = require('../lib/auth');
 const { sendCode } = require('../lib/mail');
+const { ROLL, clean } = require('../lib/csv');
 const device = require('../lib/device');
 const { recordScan } = require('./scan');
 const { rpID, origin } = require('../lib/config');
@@ -24,22 +25,23 @@ const digitsFor = async (email, role) => {
   return n.own >= 20 || n.everyone >= (role === 'student' ? 400 : 60) ? 8 : 4;
 };
 
-// Someone who teaches here but is not on the list yet registers by logging in. Their college email proves who they are. Students'
-// emails are their roll numbers, so an address with a digit is never a professor's. Someone turned off stays off.
-const newcomers = limiter(60, 60 * 60e3);
-const fresh = async email => (/^[a-z][a-z._-]*@iiitsurat\.ac\.in$/.test(email) && !await one('SELECT 1 FROM admins WHERE email = $1 UNION ALL SELECT 1 FROM professors WHERE email = $1 UNION ALL SELECT 1 FROM students WHERE email = $1 LIMIT 1', [email]) ? { role: 'professor', fresh: true } : null);
+// Someone who teaches here but is not on the list yet registers by logging in, with any email. Until an admin confirms them they can
+// take attendance, but see no student who has not come to them (see known in classes.js). A college email that is a roll number is a
+// student's, never a professor's. Someone turned off stays off.
+const newcomers = limiter(60, 60 * 60e3), outsiders = limiter(20, 60 * 60e3), college = email => email.endsWith('@iiitsurat.ac.in');
+const fresh = async email => (/^[a-z0-9._%+'-]{1,64}@([a-z0-9-]+\.)+[a-z]{2,}$/.test(email) && !(college(email) && ROLL.test(clean(email))) && !await one('SELECT 1 FROM admins WHERE email = $1 UNION ALL SELECT 1 FROM professors WHERE email = $1 UNION ALL SELECT 1 FROM students WHERE email = $1 LIMIT 1', [email]) ? { role: 'professor', fresh: true } : null);
 const named = v => { const n = text(v, 80, 'Your name').replace(/\s+/g, ' '); if (!/\p{L}{2}/u.test(n) || /[<>@\d]/.test(n)) fail(400, 'Enter your full name.'); return n; };
 
 r.post('/code', h(async (req, res) => {
   const email = String(req.body.email || '').trim().toLowerCase();
-  if (!/^[^\s@]{1,100}@[^\s@]{1,100}$/.test(email)) fail(400, 'Enter your full college email.');
+  if (!/^[^\s@]{1,100}@[^\s@]{1,100}$/.test(email)) fail(400, 'Enter your full email.');
   const listed = await find(email), busy = 'Too many codes were requested here. Wait a few minutes.';
   if (!listed && unlisted.blocked(req.ip)) fail(429, busy);
   if (!listed) unlisted.hit(req.ip);
   const who = listed || await fresh(email);
   if (!who) fail(404, "This email isn't on the college list. Check the spelling.", 'unknown');
   // Asking for the name first also catches a spelling mistake, before a code goes to an address nobody has.
-  if (who.fresh) { if (!req.body.name) fail(404, 'This email is new here. Check the spelling.', 'new'); named(req.body.name); if (newcomers.blocked('all')) fail(429, busy); newcomers.hit('all'); }
+  if (who.fresh) { if (!req.body.name) fail(404, 'This email is new here. Check the spelling.', 'new'); named(req.body.name); const from = college(email); if (newcomers.blocked(from) || !from && outsiders.blocked(req.ip)) fail(429, busy); newcomers.hit(from); if (!from) outsiders.hit(req.ip); }
   if (wantsProjector(req) && who.role !== 'professor') fail(403, 'Only professors can sign in on this screen.');
   if (who.role === 'student') {
     phoneOnly(req);

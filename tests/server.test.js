@@ -468,8 +468,9 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     // An address of its own, because the test of guessed emails used up the shared one.
     process.env.PROXIES = '1'; const far = await new Promise(r => { const s = build().listen(0, '127.0.0.1', () => r(s)); }); process.env.PROXIES = '0';
     const X = { 'x-nt-screen': 'projector', 'x-forwarded-for': '5.5.5.5' }, pc = browser('Windows NT', `http://127.0.0.1:${far.address().port}/api`), go = (p, body) => pc(p, body, 'POST', X), email = 'new.teacher@iiitsurat.ac.in', count = async () => (await db.one('SELECT count(*)::int AS n FROM professors')).n, before = await count();
-    // Only a college address, and never one with a digit, because those are students'. Nobody who is turned off comes back this way.
-    for (const e of ['someone@gmail.com', 'ui23cs01@iiitsurat.ac.in', 'x@sub.iiitsurat.ac.in', 'someone@iiitsurat.ac.in.example.test']) assert.equal((await go('/code', { email: e, name: 'Dr. Some One' })).data.code, 'unknown', e);
+    // Any address, except a student's, whose college email is a roll number. Nobody who is turned off comes back this way.
+    for (const e of ['ui23cs01@iiitsurat.ac.in', 'ui23.cs.01@iiitsurat.ac.in', 'bad"mark@gmail.com', 'nobody@gmail']) assert.equal((await go('/code', { email: e, name: 'Dr. Some One' })).data.code, 'unknown', e);
+    for (const e of ['someone@gmail.com', 'teacher69@iiitsurat.ac.in']) assert.equal((await go('/code', { email: e })).data.code, 'new', e);
     await db.q(`INSERT INTO professors (name, email, active) VALUES ('Gone','gone@iiitsurat.ac.in',FALSE)`); assert.equal((await go('/code', { email: 'gone@iiitsurat.ac.in', name: 'Dr. Gone Away' })).data.code, 'unknown'); await db.q(`DELETE FROM professors WHERE email = 'gone@iiitsurat.ac.in'`);
     // The name comes first, and nobody is registered before the code from that mailbox.
     codes.delete(email); assert.equal((await go('/code', { email })).data.code, 'new'); assert.equal((await go('/code', { email, name: '12' })).status, 400); assert.equal(codes.has(email), false);
@@ -480,8 +481,13 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     const { session } = await ok(go(`/classrooms/${c.id}/start`, {})), s = people[170]; assert.equal((await ok(s.b('/scan', scan(session)))).result, 'present'); await ok(go(`/sessions/${session}/end`, {}));
     // On their own page everything is there, but another person's passkey waits until an admin has confirmed them.
     const own = browser('Windows NT'); await signIn(own, email); assert.equal((await ok(own('/me'))).user.name, 'Dr. New Teacher'); const lose = () => own(`/classrooms/${c.id}/students/${s.roll}/reset-passkey`, {}); assert.equal((await lose()).data.code, 'new');
+    // Nor do they see or add any student who did not come to them. The projector finds nobody by number.
+    const hidden = () => Promise.all([own('/college-list'), own('/class-list/check', { csv: 'Roll\n' + rolls[5] }), own(`/classrooms/${c.id}/students`, { rolls: [rolls[5]] }), own(`/classrooms/${c.id}/students`, { students: [{ roll: rolls[5] }] }, 'PUT'), own('/classrooms', { name: 'Peek', students: [{ roll: rolls[5] }] })]);
+    for (const r of await hidden()) assert.deepEqual([r.status, r.data.code], [403, 'new']); assert.equal((await ok(own('/classrooms/' + c.id))).students.length, 1);
+    const two = (await ok(own(`/classrooms/${c.id}/start`, {}))).session, seek = () => own(`/sessions/${two}/find?n=6`), bring = () => own(`/sessions/${two}/enroll`, { id: randomUUID(), roll: rolls[5] });
+    assert.deepEqual(await ok(seek()), []); assert.equal((await bring()).data.code, 'new');
     const me = (await ok(admin('/admin/people/professors'))).find(p => p.email === email); assert.equal(me.self_added, true); assert.equal((await ok(admin('/admin/overview'))).professors_new, 1); assert.equal((await own(`/admin/people/professors/${me.id}/confirm`, {})).status, 403);
-    await ok(admin(`/admin/people/professors/${me.id}/confirm`, {})); assert.equal((await ok(admin('/admin/overview'))).professors_new, 0); assert.notEqual((await lose()).data.code, 'new'); far.closeAllConnections(); far.close();
+    await ok(admin(`/admin/people/professors/${me.id}/confirm`, {})); assert.equal((await ok(admin('/admin/overview'))).professors_new, 0); assert.notEqual((await lose()).data.code, 'new'); assert.ok((await ok(seek())).length); await ok(bring()); assert.equal((await ok(own('/college-list'))).length > 100, true); await ok(own(`/sessions/${two}/end`, {})); far.closeAllConnections(); far.close();
   });
   await t.test('someone with a passkey gets no email, unless that phone is gone', async () => {
     const b = browser(), email = mail(rolls[30]); codes.delete(email);
