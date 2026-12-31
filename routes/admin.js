@@ -36,6 +36,9 @@ r.get('/overview', h(async () => ({
     (SELECT count(*)::int FROM reset_requests r JOIN students s ON s.id = r.student_id WHERE r.status = 'approved' AND NOT s.tester) AS resets_done`)),
   waiting: await q(`SELECT r.id, r.created_at, s.id AS student, s.name, s.roll, (SELECT count(*)::int FROM reset_requests x WHERE x.student_id = s.id) AS asked FROM reset_requests r JOIN students s ON s.id = r.student_id WHERE r.status = 'pending' ORDER BY r.created_at LIMIT 200`),
   asks: await asks.waiting(),
+  newcomers: await q(`SELECT p.id, p.name, p.email, p.created_at, (p.email LIKE '%@iiitsurat.ac.in') AS college, coalesce((SELECT array_agg(c.name ORDER BY c.id) FROM classrooms c WHERE c.professor_id = p.id AND c.archived_at IS NULL), '{}') AS classes,
+      (SELECT count(DISTINCT r.roll)::int FROM roster r JOIN classrooms c ON c.id = r.classroom_id WHERE c.professor_id = p.id) AS students, EXISTS (SELECT 1 FROM sessions s JOIN classrooms c ON c.id = s.classroom_id WHERE c.professor_id = p.id AND s.ended_at IS NULL) AS live
+    FROM professors p WHERE p.active AND p.self_added ORDER BY p.created_at DESC, p.id DESC LIMIT 200`),
   live: await q(short('s.ended_at IS NULL')), latest: (await q(short(counted))).slice(0, 6),
   reports: (await one('SELECT count(*)::int AS n FROM reports WHERE typed AND done_at IS NULL').catch(() => null))?.n || 0
 })));
@@ -175,6 +178,34 @@ r.put('/people/:kind/:id', h(async req => {
     return { ok: true };
   }).catch(taken);
 }));
+// Someone who registered by themself and is no professor here. They are signed out, a running session ends, and what they made is
+// archived, so it leaves every student's phone and counts nowhere. Nothing is deleted: turned on again, all of it comes back.
+async function reject(run, req, pid) {
+  const [p] = await run('UPDATE professors SET active = FALSE WHERE id = $1 AND active AND self_added RETURNING id, name, email', [pid]); if (!p) return null;
+  await run(`DELETE FROM logins WHERE role = 'professor' AND user_id = $1`, [pid]); await run('DELETE FROM email_codes WHERE email = $1', [p.email]);
+  const sessions = (await run('UPDATE sessions s SET counts = FALSE, ended_at = coalesce(s.ended_at, now()) FROM classrooms c WHERE c.id = s.classroom_id AND c.professor_id = $1 AND s.counts IS DISTINCT FROM FALSE RETURNING s.id', [pid])).map(s => s.id);
+  const classes = (await run('UPDATE classrooms SET archived_at = now() WHERE professor_id = $1 AND archived_at IS NULL RETURNING id', [pid])).map(c => c.id);
+  await run('UPDATE professors SET put_aside = $2 WHERE id = $1', [pid, JSON.stringify({ sessions, classes })]); await turned(run, req, sessions, false);
+  await note(run, req.user, 'people', 'Rejected professor', p.name, p.email, 'professors=' + p.id); return p;
+}
+const turned = (run, req, ids, counts) => run(`INSERT INTO session_log (session_id, counts, source, actor_id, reason) SELECT x, $2, 'admin', $3, $4 FROM unnest($1::uuid[]) x`, [ids, counts, req.user.id, counts ? 'Professor let back in' : 'Professor rejected']);
+async function letBack(run, req, p) {
+  if (!p.put_aside) return; const { sessions, classes } = p.put_aside;
+  const back = (await run('UPDATE sessions SET counts = NULL WHERE id = ANY($1::uuid[]) AND counts = FALSE RETURNING id', [sessions])).map(s => s.id); await turned(run, req, back, true);
+  await run('UPDATE classrooms SET archived_at = NULL WHERE id = ANY($1::bigint[])', [classes]); await run('UPDATE professors SET put_aside = NULL WHERE id = $1', [p.id]);
+}
+r.post('/professors/reject', h(req => {
+  const ids = req.body.ids; if (!Array.isArray(ids) || !ids.length || ids.length > 200) fail(400, 'Choose at least one professor.');
+  return tx(async run => { let done = 0; for (const x of ids) if (await reject(run, req, id(x))) done++; return { done }; });
+}));
+// Who may register as a professor by themself. Those on the list always log in.
+const WHO = { any: 'Any email', college: 'Only college emails', none: 'Nobody' };
+r.get('/registering', h(async () => ({ who: (await one(`SELECT value FROM settings WHERE key = 'registering'`))?.value || 'any' })));
+r.put('/registering', h(req => tx(async run => {
+  const who = req.body.who; if (!Object.hasOwn(WHO, who)) fail(400, 'Choose who can register.');
+  await run(`INSERT INTO settings (key, value) VALUES ('registering', $1) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, [who]);
+  await note(run, req.user, 'people', 'Changed who can register', 'Professors', WHO[who], 'professors'); return { who };
+})));
 // A professor who registered by themself is one the college knows.
 r.post('/people/professors/:id/confirm', h(req => tx(async run => {
   const [p] = await run('UPDATE professors SET self_added = FALSE WHERE id = $1 AND self_added RETURNING id, name', [id(req.params.id)]);
@@ -185,8 +216,10 @@ r.post('/people/:kind/:id/active', h(async req => {
   const k = kind(req), pid = id(req.params.id), on = req.body.active === true;
   if (k.role === 'admin' && !on && pid === req.user.id) fail(400, "You can't turn off your own account.");
   return tx(async run => {
+    if (k.role === 'professor' && !on && await reject(run, req, pid)) return { ok: true };
     const [p] = await run(`UPDATE ${req.params.kind} p SET active = $2 FROM (SELECT id, active FROM ${req.params.kind} WHERE id = $1 FOR UPDATE) o WHERE p.id = o.id RETURNING p.*, o.active AS was`, [pid, on]); if (!p) fail(404, 'Not found.');
     if (!on) await run('DELETE FROM logins WHERE role = $1 AND user_id = $2', [k.role, pid]);
+    if (on && k.role === 'professor') await letBack(run, req, p);
     if (p.was !== on) await told(run, req, k, on ? 'Turned on' : 'Turned off', p); return { ok: true };
   });
 }));

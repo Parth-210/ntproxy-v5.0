@@ -22,6 +22,7 @@ CREATE TABLE professors (
   active BOOLEAN NOT NULL DEFAULT TRUE,
   self_added BOOLEAN NOT NULL DEFAULT FALSE, -- registered by logging in with a college email that was not on the list, and no admin has confirmed them yet
   welcomed BOOLEAN NOT NULL DEFAULT FALSE, -- the welcome email went out, after their first login
+  put_aside JSONB, -- an admin rejected them: the sessions and classes that were archived with them, to bring back if they are let in again
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE TABLE admins (
@@ -205,6 +206,12 @@ CREATE TABLE mark_requests (
 );
 
 -- What admins did to people, classes and sessions. Rows are only ever added.
+-- What an admin chose for the whole college. registering: who may register as a professor, 'any' email, 'college' emails or 'none'.
+CREATE TABLE settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
 CREATE TABLE admin_log (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   at TIMESTAMPTZ NOT NULL DEFAULT now(),

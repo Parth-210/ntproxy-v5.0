@@ -29,7 +29,8 @@ const digitsFor = async (email, role) => {
 // take attendance, but see no student who has not come to them (see known in classes.js). A college email that is a roll number is a
 // student's, never a professor's. Someone turned off stays off.
 const newcomers = limiter(60, 60 * 60e3), outsiders = limiter(20, 60 * 60e3), college = email => email.endsWith('@iiitsurat.ac.in');
-const fresh = async email => (/^[a-z0-9._%+'-]{1,64}@([a-z0-9-]+\.)+[a-z]{2,}$/.test(email) && !(college(email) && ROLL.test(clean(email))) && !await one('SELECT 1 FROM admins WHERE email = $1 UNION ALL SELECT 1 FROM professors WHERE email = $1 UNION ALL SELECT 1 FROM students WHERE email = $1 LIMIT 1', [email]) ? { role: 'professor', fresh: true } : null);
+const allowed = async email => { const who = (await one(`SELECT value FROM settings WHERE key = 'registering'`))?.value || 'any'; return who === 'any' || who === 'college' && college(email); };
+const fresh = async email => (/^[a-z0-9._%+'-]{1,64}@([a-z0-9-]+\.)+[a-z]{2,}$/.test(email) && !(college(email) && ROLL.test(clean(email))) && await allowed(email) && !await one('SELECT 1 FROM admins WHERE email = $1 UNION ALL SELECT 1 FROM professors WHERE email = $1 UNION ALL SELECT 1 FROM students WHERE email = $1 LIMIT 1', [email]) ? { role: 'professor', fresh: true } : null);
 const named = v => { const n = text(v, 80, 'Your name').replace(/\s+/g, ' '); if (!/\p{L}{2}/u.test(n) || /[<>@\d]/.test(n)) fail(400, 'Enter your full name.'); return n; };
 
 r.post('/code', h(async (req, res) => {
