@@ -3,7 +3,7 @@ const wa = require('@simplewebauthn/server');
 const { q, one, tx } = require('../lib/db');
 const { h, fail, limiter, text } = require('../lib/http');
 const { signIn, signOut, stay, load, need, seal, unseal, cookies, setCookie, sha, codeFor, projectorKey, wantsProjector } = require('../lib/auth');
-const { sendCode } = require('../lib/mail');
+const { sendCode, sendWelcome } = require('../lib/mail');
 const { ROLL, clean } = require('../lib/csv');
 const device = require('../lib/device');
 const { recordScan } = require('./scan');
@@ -74,6 +74,11 @@ const find = async email => {
   return w;
 };
 
+// Once, after a professor's first login. Nobody waits for it, and if it fails the next login sends it.
+const welcome = async pid => {
+  const p = await one('UPDATE professors SET welcomed = TRUE WHERE id = $1 AND NOT welcomed RETURNING name, email', [pid]); if (!p) return;
+  try { await sendWelcome(p.email, p.name); } catch (e) { console.error('Welcome email failed:', e.message); await q('UPDATE professors SET welcomed = FALSE WHERE id = $1', [pid]); }
+};
 r.post('/code/verify', h(async (req, res) => {
   const code = String(req.body.code || '').replace(/\s/g, ''), id = String(req.body.request || '');
   // Count the try before checking it, so parallel guesses can't exceed five.
@@ -85,6 +90,7 @@ r.post('/code/verify', h(async (req, res) => {
   if (who.fresh) who.id = (await one('INSERT INTO professors (name, email, self_added) VALUES ($1,$2,TRUE) ON CONFLICT (email) DO UPDATE SET email = excluded.email RETURNING id', [named(req.body.name), c.email])).id;
   // It works for one more minute, only in the page that asked for it, in case this answer gets lost on the way.
   await q(`UPDATE email_codes SET tries = tries - 1, expires_at = LEAST(expires_at, now() + interval '1 minute') WHERE id = $1`, [id]);
+  if (who.role === 'professor') welcome(who.id).catch(e => console.error('Welcome email failed:', e.message));
   // On a classroom PC the code opens only the classroom screen, never the professor's own pages.
   if (wantsProjector(req)) {
     if (who.role !== 'professor') fail(403, 'Only professors can sign in on this screen.');

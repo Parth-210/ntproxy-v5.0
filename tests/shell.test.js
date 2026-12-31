@@ -10,7 +10,7 @@ test('students and professors never read the word admin', () => {
   const dir = path.join(__dirname, '../public'), files = [...fs.readdirSync(dir), ...fs.readdirSync(path.join(dir, 'js')).map(f => 'js/' + f)].filter(f => /\.(html|js|json)$/.test(f) && !/(^|\/)admin\./.test(f));
   assert.ok(files.length > 15);
   for (const f of files) assert.doesNotMatch(fs.readFileSync(path.join(dir, f), 'utf8'), /(?<![/'"\w.])admins?\b(?!['":(])|['"`]Admin/, f);
-  for (const f of ['routes/auth.js', 'routes/classes.js', 'routes/scan.js', 'lib/code-email.js', 'lib/csv.js']) for (const [, a, b] of fs.readFileSync(path.join(__dirname, '..', f), 'utf8').matchAll(/fail\(\d+, (?:"([^"]+)"|'([^']+)')/g)) assert.doesNotMatch(a || b, /admin/i, f);
+  for (const f of ['routes/auth.js', 'routes/classes.js', 'routes/scan.js', 'lib/code-email.js', 'lib/welcome-email.js', 'lib/csv.js']) for (const [, a, b] of fs.readFileSync(path.join(__dirname, '..', f), 'utf8').matchAll(/fail\(\d+, (?:"([^"]+)"|'([^']+)')/g)) assert.doesNotMatch(a || b, /admin/i, f);
 });
 // The big invitation to install comes after the scan is counted, so nothing of it may load before.
 test('the install screen never slows a scan down', () => {
