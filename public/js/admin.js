@@ -18,18 +18,27 @@
   const group = p => [p.program, p.branch, p.specialization].filter(Boolean).join(' '), many = List.many, day = d => when(d, { day: 'numeric', month: 'short', ...(new Date(d).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
   const page = (title, sub, tools, ...body) => { document.title = title + ' · NTProxy admin'; main.replaceChildren(...(page.back ? [page.back] : []), el('div.title', el('div', el('h1', title, page.pen ? el('button.icon.rename', { 'aria-label': page.pen[0], onclick: page.pen[1] }, { svg: 'edit' }) : ''), el('p.mut', sub || '')), el('div.tools', tools || [])), ...body.flat()); page.back = page.pen = null; };
 
+  const PHONE = matchMedia('(max-width:860px)'), WAIT = 'These students cannot sign in on a new phone until you decide.', resets = l => table(l, [['Student', r => r.name], ['Roll number', r => r.roll], ['Asked', r => when(r.created_at)], ['Times so far', r => r.asked, 1], ['', r => el('span.two', el('button.btn.small', { onclick: () => decide(r, true) }, 'Approve'), el('button.btn.soft.small', { onclick: () => decide(r, false) }, 'Reject')), 1]], r => r.name, r => { location.hash = 'students=' + r.student; }).body;
+  PHONE.onchange = () => { if (at === 'overview') route(); };
+
   const views = {
     async overview() {
       const o = await api('/admin/overview'), cell = (n, t, to) => el('a', { href: '#' + to }, el('b.num', n), el('span.mut', t));
-      page('Overview', when(Date.now(), { weekday: 'long', day: 'numeric', month: 'long' }), null,
+      // On a phone the percentages come first, and each kind of request has a page of its own.
+      const small = PHONE.matches, done = [...[[share(o.students_ready, o.students, 'students have set up a passkey', 'students?passkey=yes'), share(o.professors_in, o.professors, 'professors have logged in', 'professors?login=yes'), o.resets_done ? cell(o.resets_done, o.resets_done === 1 ? 'passkey reset, without testers' : 'passkey resets, without testers', 'students?resets=1&sort=-resets') : null].filter(Boolean)].filter(l => l.length).map(l => el('div.stats', l))], go = (svg, n, one, more, text, to) => (n ? el('div.livebar.ask', el('i', { svg }), el('div', el('b', `${n} ${n === 1 ? one : more}`), el('p', text)), el('span.grow'), el('a.btn', { href: '#requests=' + to }, 'Open')) : '');
+      page('Overview', when(Date.now(), { weekday: 'long', day: 'numeric', month: 'long' }), null, ...(small ? done : []),
         o.reports ? el('div.livebar.ask', el('i', { svg: 'flag' }), el('div', el('b', `${o.reports} ${o.reports === 1 ? 'problem' : 'problems'} reported`), el('p', 'Written by students and professors.')), el('span.grow'), el('a.btn', { href: '#reports' }, 'Read')) : '',
-        newcomers(o.newcomers),
-        Asks(o.asks, { named: true, done: () => route() }),
+        ...(small ? [go('me', o.newcomers.length, 'new professor', 'new professors', 'Registered by themselves.', 'professors'), go('cap', o.asks.length, 'attendance request', 'attendance requests', 'Students asking to be marked present.', 'attendance'), go('key', o.waiting.length, 'passkey reset', 'passkey resets', 'Students with a new phone.', 'passkeys')] : [newcomers(o.newcomers), Asks(o.asks, { named: true, done: () => route() })]),
         ...o.live.map(s => el('div.livebar', el('i.dot.on'), el('div', el('b', s.class), el('p', `${s.professor}, ${s.present} of ${s.total} present`)), el('span.grow'), el('a.btn.soft', { href: '#lectures=' + s.id }, 'View'))),
-        ...(o.waiting.length ? [el('h2.sec', `Waiting for a passkey reset (${o.waiting.length})`), el('p.mut', 'These students cannot sign in on a new phone until you decide.'), ...table(o.waiting, [['Student', r => r.name], ['Roll number', r => r.roll], ['Asked', r => when(r.created_at)], ['Times so far', r => r.asked, 1], ['', r => el('span.two', el('button.btn.small', { onclick: () => decide(r, true) }, 'Approve'), el('button.btn.soft.small', { onclick: () => decide(r, false) }, 'Reject')), 1]], r => r.name, r => { location.hash = 'students=' + r.student; }).body] : []),
+        ...(!small && o.waiting.length ? [el('h2.sec', `Waiting for a passkey reset (${o.waiting.length})`), el('p.mut', WAIT), ...resets(o.waiting)] : []),
         el('div.stats', cell(o.students, 'Students', 'students'), cell(o.professors, 'Professors', 'professors'), cell(o.classrooms, 'Classrooms', 'classrooms?status=active'), cell(o.lectures, 'Sessions', 'lectures')),
-        ...[[share(o.students_ready, o.students, 'students have set up a passkey', 'students?passkey=yes'), share(o.professors_in, o.professors, 'professors have logged in', 'professors?login=yes'), o.resets_done ? cell(o.resets_done, o.resets_done === 1 ? 'passkey reset, without testers' : 'passkey resets, without testers', 'students?resets=1&sort=-resets') : null].filter(Boolean)].filter(l => l.length).map(l => el('div.stats', l)),
+        ...(small ? [] : done),
         el('h2.sec', 'Latest sessions'), ...table(o.latest, [['Class', s => s.class], ['Professor', s => s.professor], ['Started', s => when(s.started_at)], ['Attendance', s => meter(s.present, s.total), 1]], s => s.class, s => { location.hash = 'lectures=' + s.id; }, el('p.mut', { style: 'margin-top:.8rem' }, 'Sessions appear here once a professor takes attendance.')).body);
+    },
+    // One kind of request, opened from Overview on a phone.
+    async requests(kind) {
+      const o = await api('/admin/overview'), [title, l, body] = { attendance: ['Attendance requests', o.asks, () => [Asks(o.asks, { named: true, done: () => route() })]], passkeys: ['Passkey resets', o.waiting, () => resets(o.waiting)] }[kind] || ['New professors', o.newcomers, () => [newcomers(o.newcomers)]];
+      page.back = back('#overview', 'Overview'); page(title, kind === 'passkeys' && l.length ? WAIT : '', null, ...(l.length ? body() : [nothing('check', 'All done', 'New requests appear here.')]));
     },
     async classrooms(id) {
       if (id) {
@@ -268,13 +277,13 @@
   // Every page visited has a number, kept by the browser, so going back finds the place it was left at.
   const spots = new Map(); let at = null, spot = 0; history.scrollRestoration = 'manual';
   async function route(e) {
-    const { page: asked, id } = List.at(), k = OLD[asked] || asked, v = views[k] ? k : 'overview', key = v + (id ? '=' + id : ''), moved = at !== key || !!e, keep = scrollY; let to = keep;
+    const { page: asked, id } = List.at(), k = OLD[asked] || asked, v = views[k] ? k : 'overview', key = v + (id ? '=' + id : ''), tab = v === 'requests' ? 'overview' : v, moved = at !== key || !!e, keep = scrollY; let to = keep;
     if (e) spots.set(spot, scrollY);
     if (e || !spot) { const was = history.state?.spot; to = (was && spots.get(was)) || 0; spot = was || Date.now() + Math.random(); if (!was) history.replaceState({ spot }, ''); }
     if (at !== key) { prev = at; at = key; } const ready = moved ? NT.loading(main) : () => {}; List.reset();
     sheet(false);
-    $('#nav').replaceChildren(...Object.entries(PAGES).filter(([h]) => h !== 'admins').map(([h, n]) => el('a' + (BAR.includes(h) ? '.inbar' : ''), { href: '#' + h, 'aria-current': h === v ? 'page' : null }, { svg: ICON[h] }, el('span', n))));
-    $('#bar').replaceChildren(...BAR.map(h => el('a', { href: '#' + h, 'aria-current': h === v ? 'page' : null, onclick: () => { if (location.hash === '#' + h) scrollTo({ top: 0, behavior: 'smooth' }); } }, el('i', { svg: ICON[h] }), el('span', PAGES[h]))), el('button', { type: 'button', 'aria-current': BAR.includes(v) ? null : 'page', 'aria-expanded': 'false', 'aria-controls': 'drawer', onclick: () => sheet(true) }, el('i', { svg: 'dots' }), el('span', 'More')));
+    $('#nav').replaceChildren(...Object.entries(PAGES).filter(([h]) => h !== 'admins').map(([h, n]) => el('a' + (BAR.includes(h) ? '.inbar' : ''), { href: '#' + h, 'aria-current': h === tab ? 'page' : null }, { svg: ICON[h] }, el('span', n))));
+    $('#bar').replaceChildren(...BAR.map(h => el('a', { href: '#' + h, 'aria-current': h === tab ? 'page' : null, onclick: () => { if (location.hash === '#' + h) scrollTo({ top: 0, behavior: 'smooth' }); } }, el('i', { svg: ICON[h] }), el('span', PAGES[h]))), el('button', { type: 'button', 'aria-current': BAR.includes(tab) ? null : 'page', 'aria-expanded': 'false', 'aria-controls': 'drawer', onclick: () => sheet(true) }, el('i', { svg: 'dots' }), el('span', 'More')));
     try { await views[v](id); List.upTo(to); scrollTo(0, to); if (moved) { main.classList.remove('fresh'); void main.offsetWidth; main.classList.add('fresh'); } }
     catch (x) { if (x.status === 401) return location.replace('/'); main.replaceChildren(nothing('x', x.status === 404 ? 'This page is gone' : 'This page did not load', x.message, el('button.btn', { onclick: () => { at = null; route(); } }, 'Try again'))); }
     finally { ready(); }
@@ -283,7 +292,7 @@
   function sheet(on) { $('#side').classList.toggle('open', on); for (const b of [$('#burger'), $('#bar button')]) b?.setAttribute('aria-expanded', String(on)); if (on) $('#acct').focus({ preventScroll: true, focusVisible: false }); }
   $('#side').onclick = e => { if (e.target === e.currentTarget) sheet(false); }; addEventListener('keydown', e => { if (e.key === 'Escape' && !document.querySelector('dialog,.menu')) sheet(false); });
   // Classes that are running now fill up while someone watches.
-  setInterval(() => { if (at === 'overview' && !document.hidden && !document.querySelector('dialog,.menu')) route(); }, 20e3);
+  setInterval(() => { if ((at === 'overview' || at?.startsWith('requests')) && !document.hidden && !document.querySelector('dialog,.menu')) route(); }, 20e3);
   $('#burger').innerHTML = icon('menu'); $('#burger').onclick = () => sheet(!$('#side').classList.contains('open')); $('#acct .more').innerHTML = icon('dots');
   $('#acct').onclick = e => { const dark = document.documentElement.dataset.theme === 'dark'; menu(e.currentTarget, [{ text: 'Admins', svg: 'shield', run: () => { location.hash = 'admins'; } }, { text: dark ? 'Light theme' : 'Dark theme', svg: dark ? 'sun' : 'moon', run: () => NT.flip() }, { text: 'Sign out', svg: 'out', run: async () => { await api('/logout', { method: 'POST' }).catch(() => {}); location.replace('/'); } }]); };
   window.onhashchange = route; const booted = NT.loading(main);
