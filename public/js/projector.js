@@ -82,7 +82,7 @@
   }
   let listed, naming = false; function offered(rooms) {
     listed = JSON.stringify(rooms); if (!rooms.length) return name(); naming = false; $('#ask-room').textContent = 'Choose a classroom'; $('#new-room').hidden = false; const was = $('#rooms .on')?.dataset.id;
-    $('#rooms').replaceChildren(...rooms.map((c, i) => el('button.room', { type: 'button', 'data-id': c.id, disabled: !c.students && !c.by_scan, onclick: e => begin(c, e.currentTarget), onfocus: e => pick(e.currentTarget), 'data-live': c.live ? '' : null },
+    $('#rooms').replaceChildren(...rooms.map((c, i) => el('button.room', { type: 'button', 'data-id': c.id, onclick: e => begin(c, e.currentTarget), onfocus: e => pick(e.currentTarget), 'data-live': c.live ? '' : null },
       i < 9 ? el('kbd', String(i + 1)) : el('i'), el('span.what', el('b', c.name), el('span', c.last ? 'Last session ' + NT.when(c.last, { weekday: 'short', day: 'numeric', month: 'short' }) : 'No sessions yet')),
       c.live ? el('span.live', el('i.dot.on'), 'Running now') : el('span', c.students ? `${c.students} ${c.students === 1 ? 'student' : 'students'}` : c.by_scan ? 'Students join by scanning' : 'No students yet'), el('span.go', { svg: 'right' }))));
     $('#room-keys').replaceChildren(); const first = was && ready().find(b => b.dataset.id === was) || $('#rooms [data-live]') || ready()[0]; first?.focus(); first?.scrollIntoView({ block: 'nearest' });
@@ -121,12 +121,12 @@
   async function begin(c, b) {
     if (starting || performance.now() - shownAt < 500) return; starting = true; const at = performance.now();
     // Its first session makes the class list, so that is said before anyone can scan.
-    if (!c.students && !c.live) {
+    const scan = !c.students && !c.live; if (scan) {
       const sure = NT.ask(`${c.name} is empty`, 'Everyone who scans will join it.', [{ text: 'Go back', kind: 'soft' }, { text: 'Start', run: () => performance.now() - at > 500 }]); document.querySelector('dialog[open] [type=submit]').focus();
       if (!await sure) { starting = false; return b.focus(); }
     }
     full(true); const free = NT.spin(b);
-    try { await open((await api(`/classrooms/${c.id}/start`, { method: 'POST' })).session); }
+    try { await open((await api(`/classrooms/${c.id}/start`, { method: 'POST', body: { scan } })).session); }
     catch (x) { if (x.status === 401) return leave('Please log in again.'); toast(x.message); free(); b.focus(); } finally { starting = false; }
   }
   // The login is back at once, also without internet. The server hears of it meanwhile, and the next login waits for that.

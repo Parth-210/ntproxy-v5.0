@@ -470,7 +470,9 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     const X = { 'x-nt-screen': 'projector', 'x-forwarded-for': '5.5.5.5' }, pc = browser('Windows NT', `http://127.0.0.1:${far.address().port}/api`), go = (p, body) => pc(p, body, 'POST', X), email = 'new.teacher@iiitsurat.ac.in', count = async () => (await db.one('SELECT count(*)::int AS n FROM professors')).n, before = await count();
     // Any address, except a student's, whose college email is a roll number. Nobody who is turned off comes back this way.
     for (const e of ['ui23cs01@iiitsurat.ac.in', 'ui23.cs.01@iiitsurat.ac.in', 'bad"mark@gmail.com', 'nobody@gmail']) assert.equal((await go('/code', { email: e, name: 'Dr. Some One' })).data.code, 'unknown', e);
-    for (const e of ['someone@gmail.com', 'teacher69@iiitsurat.ac.in']) assert.equal((await go('/code', { email: e })).data.code, 'new', e);
+    // Never on a phone, whatever name is sent: that is a student who typed their own email.
+    const cell = browser(UA, `http://127.0.0.1:${far.address().port}/api`);
+    for (const e of ['someone@gmail.com', 'teacher69@iiitsurat.ac.in']) { assert.equal((await go('/code', { email: e })).data.code, 'new', e); assert.equal((await cell('/code', { email: e, name: 'Dr. Some One' }, 'POST', { 'x-forwarded-for': '5.5.5.6' })).data.code, 'unknown', e); }
     await db.q(`INSERT INTO professors (name, email, active) VALUES ('Gone','gone@iiitsurat.ac.in',FALSE)`); assert.equal((await go('/code', { email: 'gone@iiitsurat.ac.in', name: 'Dr. Gone Away' })).data.code, 'unknown'); await db.q(`DELETE FROM professors WHERE email = 'gone@iiitsurat.ac.in'`);
     // The name comes first, and nobody is registered before the code from that mailbox.
     codes.delete(email); assert.equal((await go('/code', { email })).data.code, 'new'); assert.equal((await go('/code', { email, name: '12' })).status, 400); assert.equal(codes.has(email), false);
@@ -479,6 +481,9 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     // The class is made by its name alone, whatever else is sent, and whoever scans is in.
     assert.equal((await go('/classrooms', { name: ' ' })).status, 400); const c = await ok(go('/classrooms', { name: 'Physics', students: [{ roll: rolls[3] }] })); assert.deepEqual((await ok(pc('/classrooms', undefined, 'GET', X))).map(x => [x.name, x.students, x.by_scan]), [['Physics', 0, true]]);
     const { session } = await ok(go(`/classrooms/${c.id}/start`, {})), s = people[170]; assert.equal((await ok(s.b('/scan', scan(session)))).result, 'present'); await ok(go(`/sessions/${session}/end`, {}));
+    // A class that lost its students, with scanning off, still opens on the projector once they agree that whoever scans joins.
+    await db.q('DELETE FROM roster WHERE classroom_id = $1', [c.id]); await db.q('UPDATE classrooms SET by_scan = FALSE WHERE id = $1', [c.id]); assert.equal((await go(`/classrooms/${c.id}/start`, {})).status, 400);
+    const again = (await ok(go(`/classrooms/${c.id}/start`, { scan: true }))).session; assert.equal((await ok(s.b('/scan', scan(again)))).result, 'present'); await ok(go(`/sessions/${again}/end`, {}));
     // On their own page everything is there, but another person's passkey waits until an admin has confirmed them.
     const own = browser('Windows NT'); await signIn(own, email); assert.equal((await ok(own('/me'))).user.name, 'Dr. New Teacher'); const lose = () => own(`/classrooms/${c.id}/students/${s.roll}/reset-passkey`, {}); assert.equal((await lose()).data.code, 'new');
     // Nor do they see or add any student who did not come to them. The projector finds nobody by number.

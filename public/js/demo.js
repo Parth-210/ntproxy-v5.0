@@ -108,7 +108,7 @@
     ['POST', '/class-list/check', b => { const got = lib.readClassList(b.csv); if (got.error) fail(400, got.error, 'file'); know(got.students); return { students: got.students.map(s => listed(s.roll)), unknown: [], problems: got.problems }; }],
     ['GET', '/college-list', () => D.people.map(p => listed(p.roll))],
     // Sessions
-    ['POST', '/classrooms/:id/start', (b, id) => { const c = klass(id); if (!c.rolls.length && !c.scan) fail(400, 'Add students to this classroom first.'); let s = of(c).find(s => !s.end); if (!s) { D.sessions.push(s = { id: uuid(D.next++), room: c.id, name: null, at: Date.now(), end: null, closes: Date.now() + LIVE, counts: null, turn: null, joins: !c.rolls.length, rolls: [...c.rolls].sort(), m: {}, log: [] });
+    ['POST', '/classrooms/:id/start', (b, id) => { const c = klass(id); if (b?.scan && !c.rolls.length) c.scan = true; if (!c.rolls.length && !c.scan) fail(400, 'Add students to this classroom first.'); let s = of(c).find(s => !s.end); if (!s) { D.sessions.push(s = { id: uuid(D.next++), room: c.id, name: null, at: Date.now(), end: null, closes: Date.now() + LIVE, counts: null, turn: null, joins: !c.rolls.length, rolls: [...c.rolls].sort(), m: {}, log: [] });
       // Two of those whose phones never scan ask for help, once most of the class is in, and so does someone who is not on the list.
       if (!c.scan) s.rolls.filter((_, i) => i % 11 === 6).slice(0, 2).forEach((roll, i) => D.wishes.push({ id: D.wishes.length + 1, session: s.id, roll, why: i ? 'passkey' : 'camera', scanned: !!i, at: s.at + (i ? 14e3 : 9e3) }));
       // In the class that fills by scanning, they are some of another batch, and one answer brings them all in.

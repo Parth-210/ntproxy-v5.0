@@ -27,18 +27,15 @@ const CodeStep = (() => {
     const tick = setInterval(count, 500); setTimeout(count); size(c.digits); draw('');
     return [el('h1', 'Enter your code'), el('p.sub', 'Sent to ' + c.email), el('form', { novalidate: true, onsubmit: e => { e.preventDefault(); check(); } }, otp, note, retry), el('div.pair', el('button.link', { type: 'button', onclick: back }, 'Change email'), again)];
   }
-  // An email that is not on the list yet: whoever teaches here registers with their name. On a phone it is mostly a student who
-  // typed their own email, so that is asked first. student() takes them back.
-  function hello(email, { send, back, student }) {
+  // An email that is not on the list yet: whoever teaches here registers with their name. Only on a computer.
+  function hello(email, { send, back }) {
     const input = el('input.field', { autocomplete: 'name', spellcheck: 'false', maxlength: 80, placeholder: 'Your full name', 'aria-label': 'Your full name', style: 'margin-top:1.6rem' }), note = el('p.err', { role: 'alert', style: 'margin-top:.8rem' }), b = el('button.btn.wide', { style: 'margin-top:.8rem' }, 'Send code');
     const mine = /@iiitsurat\.ac\.in$/.test(email), sub = el('p.sub', el('b', email), ' is not on our list yet. ', mine ? 'If the spelling is right, register as a professor.' : 'Use your college email if you have one, or register as a professor.');
     const form = el('form', { novalidate: true, onsubmit: async e => {
       e.preventDefault(); const name = input.value.trim(); if (!name) { note.textContent = 'Type your full name.'; return input.focus(); } const free = NT.spin(b); note.textContent = '';
       try { await send(name); } catch (x) { note.textContent = x.message; } finally { free(); }
     } }, input, note, b), h1 = el('h1', "You're new here"), change = el('button.link', { type: 'button', style: 'margin-top:1.4rem', onclick: back }, 'Change email');
-    if (!student) return [h1, sub, form, change];
-    const box = el('div', el('button.btn.wide', { type: 'button', style: 'margin-top:1.6rem', onclick: student }, "I'm a student"), el('button.btn.soft.wide', { type: 'button', style: 'margin-top:.8rem', onclick: () => { box.replaceWith(form); input.focus(); } }, "I'm a professor"));
-    return [h1, el('p.sub', el('b', email), ' is not on our list yet.'), box, change];
+    return [h1, sub, form, change];
   }
   return Object.assign(step, { WAIT, hello });
 })();

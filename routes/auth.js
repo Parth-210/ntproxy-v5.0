@@ -38,7 +38,8 @@ r.post('/code', h(async (req, res) => {
   const listed = await find(email), busy = 'Too many codes were requested here. Wait a few minutes.';
   if (!listed && unlisted.blocked(req.ip)) fail(429, busy);
   if (!listed) unlisted.hit(req.ip);
-  const who = listed || await fresh(email);
+  // Only on a computer: whoever types an unknown email on a phone is nearly always a student.
+  const who = listed || !device.isMobileDevice(req) && await fresh(email);
   if (!who) fail(404, "This email isn't on the college list. Check the spelling.", 'unknown');
   // Asking for the name first also catches a spelling mistake, before a code goes to an address nobody has.
   if (who.fresh) { if (!req.body.name) fail(404, 'This email is new here. Check the spelling.', 'new'); named(req.body.name); const from = college(email); if (newcomers.blocked(from) || !from && outsiders.blocked(req.ip)) fail(429, busy); newcomers.hit(from); if (!from) outsiders.hit(req.ip); }

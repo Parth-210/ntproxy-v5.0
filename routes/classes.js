@@ -195,6 +195,8 @@ r.post('/classrooms/:id/start', need('professor', 'projector'), h(async req => {
     const cur = await one('SELECT classroom_id FROM sessions WHERE id = $1 AND ended_at IS NULL', [req.user.session_id]);
     if (cur && cur.classroom_id !== c.id) fail(409, 'End the session on this screen first.');
   }
+  // An empty class fills by scanning once they say so on the projector, so nobody is stuck in front of a class.
+  if (req.body.scan === true) await q('UPDATE classrooms SET by_scan = TRUE WHERE id = $1 AND NOT by_scan AND NOT EXISTS (SELECT 1 FROM roster WHERE classroom_id = $1)', [c.id]);
   const session = await S.start(c.id, req.arrivedAt);
   if (req.user.kind !== 'projector') return { session };
   // From here this projector can open only this lecture, for up to 5 hours.
