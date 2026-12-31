@@ -41,7 +41,7 @@
   addEventListener('focus', () => { if (document.activeElement === document.body) box()?.focus(); });
 
   // What only a real classroom PC needs is left out, and what to press next glows softly.
-  const css = document.createElement('style'), glow = document.createElement('style'); css.textContent = '#p-code .corner,.bar .icon,#by-mail,#leave,#tools{display:none!important}.screen #p-code{padding-top:4rem}'; document.head.append(css, glow);
+  const css = document.createElement('style'), glow = document.createElement('style'); css.textContent = '#p-code .corner,.bar .icon,#by-mail,#new-room,#leave,#tools{display:none!important}.screen #p-code{padding-top:4rem}'; document.head.append(css, glow);
   addEventListener('message', e => {
     if (e.source !== parent || e.origin !== location.origin) return;
     if (typeof e.data?.key === 'string') key(e.data.key);

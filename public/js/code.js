@@ -1,5 +1,5 @@
 // The code from an email, 4 digits or sometimes 8, on the sign-in page and on a classroom PC.
-// c is { request, email, at }. done(answer) runs once the code is right, send(c) sends it again, back() changes the email.
+// c is { request, email, at }, with a name for a professor who is new here. done(answer) runs once the code is right, send(c) sends it again, back() changes the email.
 const CodeStep = (() => {
   const { api, el } = NT, WAIT = 30e3; // how long before another code can be sent
   function step(c, { done, send, back }) {
@@ -12,7 +12,7 @@ const CodeStep = (() => {
     const say = (text, kind = '') => { note.textContent = text; note.className = 'err ' + (kind === 'busy' ? 'quiet' : ''); otp.className = `otp ${kind}${SIZE > 4 ? ' long' : ''}`; };
     async function check() {
       if (busy || code.length < SIZE) return; busy = true; retry.hidden = true; say('Checking', 'busy');
-      try { await done(await api('/code/verify', { body: { request: c.request, code } })); }
+      try { await done(await api('/code/verify', { body: { request: c.request, code, name: c.name } })); }
       catch (x) {
         // Without internet the code is still good, so it stays. A wrong one shakes and clears.
         const keep = x.offline || x.status >= 500; say(x.message, keep ? '' : 'bad'); retry.hidden = !keep;
@@ -27,5 +27,13 @@ const CodeStep = (() => {
     const tick = setInterval(count, 500); setTimeout(count); size(c.digits); draw('');
     return [el('h1', 'Enter your code'), el('p.sub', 'Sent to ' + c.email), el('form', { novalidate: true, onsubmit: e => { e.preventDefault(); check(); } }, otp, note, retry), el('div.pair', el('button.link', { type: 'button', onclick: back }, 'Change email'), again)];
   }
-  return Object.assign(step, { WAIT });
+  // A college email that is not on the list yet: whoever teaches here registers with their name.
+  function hello(email, { send, back }) {
+    const input = el('input.field', { autocomplete: 'name', spellcheck: 'false', maxlength: 80, placeholder: 'Your full name', 'aria-label': 'Your full name', style: 'margin-top:1.6rem' }), note = el('p.err', { role: 'alert', style: 'margin-top:.8rem' }), b = el('button.btn.wide', { style: 'margin-top:.8rem' }, 'Send code');
+    return [el('h1', "You're new here"), el('p.sub', el('b', email), ' is not on our list yet. If the spelling is right, register as a professor.'), /android|iphone|ipad|ipod/i.test(navigator.userAgent) && el('p.sub', 'A student? Go back and type your roll number.'), el('form', { novalidate: true, onsubmit: async e => {
+      e.preventDefault(); const name = input.value.trim(); if (!name) { note.textContent = 'Type your full name.'; return input.focus(); } const free = NT.spin(b); note.textContent = '';
+      try { await send(name); } catch (x) { note.textContent = x.message; } finally { free(); }
+    } }, input, note, b), el('button.link', { type: 'button', style: 'margin-top:1.4rem', onclick: back }, 'Change email')].filter(Boolean);
+  }
+  return Object.assign(step, { WAIT, hello });
 })();

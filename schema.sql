@@ -20,6 +20,7 @@ CREATE TABLE professors (
   projector_sealed TEXT, -- the same password, encrypted, so its professor can read it on their page
   seen_at TIMESTAMPTZ, -- last login, or last day of use
   active BOOLEAN NOT NULL DEFAULT TRUE,
+  self_added BOOLEAN NOT NULL DEFAULT FALSE, -- registered by logging in with a college email that was not on the list, and no admin has confirmed them yet
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE TABLE admins (

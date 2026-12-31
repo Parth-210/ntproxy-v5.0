@@ -30,7 +30,7 @@ const short = where => `SELECT l.*, n.total, n.present FROM (SELECT s.id, s.name
   LATERAL (SELECT count(*)::int AS total, count(*) FILTER (WHERE a.present)::int AS present FROM attendance a WHERE a.session_id = l.id) n ORDER BY l.started_at DESC`;
 r.get('/overview', h(async () => ({
   ...(await one(`SELECT (SELECT count(*)::int FROM students WHERE active) AS students, (SELECT count(*)::int FROM passkeys k JOIN students s ON s.id = k.student_id WHERE s.active) AS students_ready,
-    (SELECT count(*)::int FROM professors WHERE active) AS professors, (SELECT count(*)::int FROM professors p WHERE p.active AND (p.seen_at IS NOT NULL OR EXISTS (SELECT 1 FROM sessions s JOIN classrooms c ON c.id = s.classroom_id WHERE c.professor_id = p.id))) AS professors_in,
+    (SELECT count(*)::int FROM professors WHERE active) AS professors, (SELECT count(*)::int FROM professors WHERE active AND self_added) AS professors_new, (SELECT count(*)::int FROM professors p WHERE p.active AND (p.seen_at IS NOT NULL OR EXISTS (SELECT 1 FROM sessions s JOIN classrooms c ON c.id = s.classroom_id WHERE c.professor_id = p.id))) AS professors_in,
     (SELECT count(*)::int FROM classrooms WHERE archived_at IS NULL) AS classrooms,
     (SELECT count(*)::int FROM sessions) AS lectures, (SELECT count(*)::int FROM reset_requests WHERE status = 'pending') AS resets,
     (SELECT count(*)::int FROM reset_requests r JOIN students s ON s.id = r.student_id WHERE r.status = 'approved' AND NOT s.tester) AS resets_done`)),
@@ -83,7 +83,7 @@ const LIST = {
       p.tester, coalesce(z.n, 0) AS resets, coalesce(c.n, 0) AS classes, coalesce(t.held, 0) AS held, coalesce(t.present, 0) AS present
     FROM students p LEFT JOIN passkeys k ON k.student_id = p.id LEFT JOIN t ON t.roll = p.roll LEFT JOIN c ON c.roll = p.roll LEFT JOIN (SELECT student_id, count(*)::int AS n FROM reset_requests WHERE status = 'approved' GROUP BY 1) z ON z.student_id = p.id ORDER BY p.roll`,
   professors: `WITH s AS (SELECT c.professor_id AS id, count(*)::int AS n, max(s.started_at) AS last FROM sessions s JOIN classrooms c ON c.id = s.classroom_id GROUP BY 1), c AS (SELECT professor_id AS id, count(*)::int AS n FROM classrooms WHERE archived_at IS NULL GROUP BY 1)
-    SELECT p.id, p.name, p.email, p.active, (p.projector_key IS NOT NULL) AS password, greatest(p.seen_at, s.last) AS seen_at, coalesce(c.n, 0) AS classes, coalesce(s.n, 0) AS sessions
+    SELECT p.id, p.name, p.email, p.active, p.self_added, (p.projector_key IS NOT NULL) AS password, greatest(p.seen_at, s.last) AS seen_at, coalesce(c.n, 0) AS classes, coalesce(s.n, 0) AS sessions
     FROM professors p LEFT JOIN s ON s.id = p.id LEFT JOIN c ON c.id = p.id ORDER BY p.name`,
   admins: 'SELECT id, name, email, active FROM admins ORDER BY name'
 };
@@ -95,7 +95,7 @@ r.get('/people/students/:id', h(async req => {
 }));
 // Everything about one professor. Their projector password is never shown, only whether it is set.
 r.get('/people/professors/:id', h(async req => {
-  const pid = id(req.params.id), p = await one(`SELECT p.id, p.name, p.email, p.active, (p.projector_key IS NOT NULL) AS password, greatest(p.seen_at, (SELECT max(s.started_at) FROM sessions s JOIN classrooms c ON c.id = s.classroom_id WHERE c.professor_id = p.id)) AS seen_at FROM professors p WHERE p.id = $1`, [pid]) || fail(404, 'This professor is not on the list.');
+  const pid = id(req.params.id), p = await one(`SELECT p.id, p.name, p.email, p.active, p.self_added, (p.projector_key IS NOT NULL) AS password, greatest(p.seen_at, (SELECT max(s.started_at) FROM sessions s JOIN classrooms c ON c.id = s.classroom_id WHERE c.professor_id = p.id)) AS seen_at FROM professors p WHERE p.id = $1`, [pid]) || fail(404, 'This professor is not on the list.');
   const [classes, sessions, held] = await Promise.all([rooms('c.professor_id = $1', [pid]), q(short('c.professor_id = $1'), [pid]), one('SELECT count(*)::int AS n FROM sessions s JOIN classrooms c ON c.id = s.classroom_id WHERE c.professor_id = $1', [pid])]);
   return { ...p, classes, sessions: sessions.slice(0, 8), held: held.n };
 }));
@@ -175,6 +175,11 @@ r.put('/people/:kind/:id', h(async req => {
     return { ok: true };
   }).catch(taken);
 }));
+// A professor who registered by themself is one the college knows.
+r.post('/people/professors/:id/confirm', h(req => tx(async run => {
+  const [p] = await run('UPDATE professors SET self_added = FALSE WHERE id = $1 AND self_added RETURNING id, name', [id(req.params.id)]);
+  if (p) await note(run, req.user, 'people', 'Confirmed professor', p.name, null, 'professors=' + p.id); return { ok: true };
+})));
 // Turning someone off signs them out everywhere and keeps every record.
 r.post('/people/:kind/:id/active', h(async req => {
   const k = kind(req), pid = id(req.params.id), on = req.body.active === true;

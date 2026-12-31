@@ -69,7 +69,9 @@ r.get('/overview', need('professor'), h(async req => {
     classes: rooms.map(c => { const l = people.filter(p => p.classroom === c.id); return { ...c, batch: blend(mix.filter(g => g.classroom === c.id)), students: l.length, held: add(l, 'held'), present: add(l, 'present'), low: low.filter(p => p.classroom === c.id).length, recent: recent.filter(s => s.classroom === c.id).map(({ classroom, ...s }) => s) }; }),
     lowest: low.sort((a, b) => a.present / a.held - b.present / b.held || b.held - a.held).slice(0, 4) };
 }));
-r.post('/classrooms', need('professor'), h(async req => {
+// On a classroom PC a professor without a class makes one by its name alone, and students join by scanning.
+r.post('/classrooms', need('professor', 'projector'), h(async req => {
+  if (req.user.kind === 'projector') return one('INSERT INTO classrooms (professor_id, name, by_scan) VALUES ($1,$2,TRUE) RETURNING id, name, by_scan', [req.user.id, text(req.body.name, 80, 'The class name')]);
   const name = text(req.body.name, 80, 'The classroom name'), { students } = await match(rolls(req.body.students || []));
   return tx(async run => {
     const [c] = await run('INSERT INTO classrooms (professor_id, name) VALUES ($1,$2) RETURNING id, name', [req.user.id, name]);
@@ -157,6 +159,8 @@ r.delete('/classrooms/:id/students/:roll', prof, h(async req => {
 // Only for students on this professor's own list. Every reset is kept where admins see it.
 r.post('/classrooms/:id/students/:roll/reset-passkey', need('professor'), h(async req => {
   const c = await S.classroom(req.user, id(req.params.id));
+  // Someone who registered by themself could put any student in a class, so this waits until an admin knows them.
+  if ((await one('SELECT self_added FROM professors WHERE id = $1', [req.user.id])).self_added) fail(403, 'Your account is new. You can do this once the college has confirmed it.', 'new');
   return tx(async run => {
     const [s] = await run(`SELECT s.id FROM students s JOIN roster r ON r.roll = s.roll AND r.classroom_id = $1 JOIN passkeys k ON k.student_id = s.id WHERE s.roll = $2 FOR UPDATE OF s`, [c.id, clean(req.params.roll)]);
     if (!s) fail(404, 'This student has no passkey to reset.');

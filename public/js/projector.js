@@ -27,10 +27,12 @@
   const mailbox = (...x) => { $('#p-mail main').replaceChildren(el('img.logo', { src: '/img/projector.svg', alt: '' }), ...x.flat()); show('p-mail'); $('#p-mail input').focus(); };
   function mail(value = '', msg = '') {
     const err = el('p.err', { role: 'alert', style: 'margin-top:.8rem' }, msg), box = el('input.field', { type: 'email', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'name@iiitsurat.ac.in', 'aria-label': 'College email', style: 'margin-top:1.75rem' }), b = el('button.btn.wide', 'Send code'); box.value = value;
-    const send = async (email, again) => ({ ...await api('/code', { body: { email, again }, timeout: 30000 }), at: Date.now() });
+    const send = async (email, again, name) => ({ ...await api('/code', { body: { email, again, name }, timeout: 30000 }), name, at: Date.now() });
+    const next = c => mailbox(CodeStep(c, { done: choose, send: c => send(c.email, c.request, c.name), back: () => mail(c.email) }));
     mailbox(el('h1', 'Projector login'), el('p.sub', 'Enter your college email to get a code'), el('form', { novalidate: true, onsubmit: async e => {
       e.preventDefault(); const free = NT.spin(b); err.textContent = '';
-      try { const c = await send(box.value); mailbox(CodeStep(c, { done: choose, send: c => send(c.email, c.request), back: () => mail(c.email) })); } catch (x) { err.textContent = x.message; } finally { free(); }
+      let v = box.value.trim().toLowerCase(); if (v && !v.includes('@')) v += '@iiitsurat.ac.in';
+      try { next(await send(v)); } catch (x) { if (x.code === 'new') return mailbox(CodeStep.hello(v, { send: async name => next(await send(v, null, name)), back: () => mail(v) })); err.textContent = x.message; } finally { free(); }
     } }, box, err, b), el('button.link', { type: 'button', onclick: () => code() }, 'Use the password instead'));
   }
   $('#by-mail').onclick = () => mail();
@@ -78,17 +80,28 @@
     if (!user) return code();
     inside('1'); $('#who').textContent = user.name; starting = false; used = told = Date.now(); show('p-choose'); offered(rooms); shownAt = performance.now();
   }
-  let listed; function offered(rooms) {
-    listed = JSON.stringify(rooms); const was = $('#rooms .on')?.dataset.id;
+  let listed, naming = false; function offered(rooms) {
+    listed = JSON.stringify(rooms); if (!rooms.length) return name(); naming = false; $('#ask-room').textContent = 'Choose a classroom'; $('#new-room').hidden = false; const was = $('#rooms .on')?.dataset.id;
     $('#rooms').replaceChildren(...rooms.map((c, i) => el('button.room', { type: 'button', 'data-id': c.id, disabled: !c.students && !c.by_scan, onclick: e => begin(c, e.currentTarget), onfocus: e => pick(e.currentTarget), 'data-live': c.live ? '' : null },
       i < 9 ? el('kbd', String(i + 1)) : el('i'), el('span.what', el('b', c.name), el('span', c.last ? 'Last session ' + NT.when(c.last, { weekday: 'short', day: 'numeric', month: 'short' }) : 'No sessions yet')),
       c.live ? el('span.live', el('i.dot.on'), 'Running now') : el('span', c.students ? `${c.students} ${c.students === 1 ? 'student' : 'students'}` : c.by_scan ? 'Students join by scanning' : 'No students yet'), el('span.go', { svg: 'right' }))));
-    if (!rooms.length) $('#rooms').append(el('p.mut', 'No classrooms yet. Create one on your own computer or phone, then come back.'));
     $('#room-keys').replaceChildren(); const first = was && ready().find(b => b.dataset.id === was) || $('#rooms [data-live]') || ready()[0]; first?.focus(); first?.scrollIntoView({ block: 'nearest' });
   }
+  /* A professor without a class types what they teach, and the QR opens. Nothing else has to be set up first. */
+  function name(rooms) {
+    naming = !!rooms; const box = el('input.field', { autocomplete: 'off', spellcheck: 'false', maxlength: 80, placeholder: 'Data Structures', 'aria-label': 'Class name' }), err = el('p.err', { role: 'alert' }), b = el('button.btn.wide', 'Show the QR'); shownAt = performance.now();
+    $('#ask-room').textContent = 'What are you teaching?'; $('#new-room').hidden = true; $('#room-keys').replaceChildren(el('p', 'Everyone who scans joins this class'), rooms ? el('button.link', { type: 'button', onclick: () => offered(rooms) }, 'Go back') : '');
+    $('#rooms').replaceChildren(el('form.newroom', { novalidate: true, onsubmit: async e => {
+      e.preventDefault(); if (starting || performance.now() - shownAt < 500) return; const v = box.value.trim(); if (!v) { err.textContent = 'Type the name of your subject.'; return box.focus(); }
+      starting = true; err.textContent = ''; full(true); const free = NT.spin(b);
+      try { const c = await api('/classrooms', { body: { name: v } }); try { await open((await api(`/classrooms/${c.id}/start`, { method: 'POST' })).session); } catch (x) { if (x.status !== 401) offered(await api('/classrooms')); throw x; } }
+      catch (x) { if (x.status === 401) return leave('Please log in again.'); err.textContent = x.message; if (!err.isConnected) toast(x.message); } finally { starting = false; free(); }
+    } }, box, err, b)); box.focus();
+  }
+  $('#new-room').onclick = () => name(JSON.parse(listed));
   // It follows what happens elsewhere, such as a class made or renamed on the dashboard, or a session ended there.
   setInterval(async () => {
-    const idle = () => $('#p-choose').hidden || starting || document.hidden; if (idle()) return;
+    const idle = () => $('#p-choose').hidden || starting || document.hidden || naming || $('#rooms .field')?.value; if (idle()) return;
     try { const rooms = await api('/classrooms'); if (!idle() && JSON.stringify(rooms) !== listed) offered(rooms); } catch (x) { if (x.status === 401 && !$('#p-choose').hidden) leave('Please log in again.'); }
   }, 8000);
   // One class is always chosen. The arrows move it, Enter starts it, and its number starts it straight away.
@@ -99,7 +112,7 @@
   }
   document.addEventListener('keydown', e => {
     if ($('#p-choose').hidden || document.querySelector('dialog[open]') || e.ctrlKey || e.metaKey || e.altKey) return;
-    const all = ready(), on = $('#rooms .on'), step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (e.target.closest?.('.newroom,#new-room,#room-keys')) return; const all = ready(), on = $('#rooms .on'), step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (step && all.length) { e.preventDefault(); const b = all[(all.indexOf(on) + step + all.length) % all.length]; b.focus(); b.scrollIntoView({ block: 'nearest' }); }
     else if (e.key === 'Enter' && !e.target.closest?.('.bar button')) { e.preventDefault(); if (!e.repeat) on?.click(); }
     else if (/^[1-9]$/.test(e.key) && !e.repeat) { const b = $('#rooms').children[e.key - 1]; if (b?.matches('.room:not(:disabled)')) { b.focus(); b.click(); } }

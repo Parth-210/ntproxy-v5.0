@@ -11,7 +11,7 @@
   // The code screen comes back if the phone closes this page while someone reads their email, even in a new tab.
   const KEEP = 'nt-code', keep = v => { try { const s = phone ? localStorage : sessionStorage; return v === undefined ? JSON.parse(s.getItem(KEEP)) : v ? s.setItem(KEEP, JSON.stringify(v)) : s.removeItem(KEEP); } catch { return null; } };
   const sent = () => { const c = keep(); return c && Date.now() - c.at < 600e3 ? c : null; };
-  async function send(email, lost, again) { const r = await api('/code', { body: { email, lost, again, ...(Passkey.works() ? {} : { passkey: false }) }, timeout: 30000 }); if (!r.request) return r; const c = { ...r, lost, at: Date.now() }; keep(c); return c; }
+  async function send(email, lost, again, name) { const r = await api('/code', { body: { email, lost, again, name, ...(Passkey.works() ? {} : { passkey: false }) }, timeout: 30000 }); if (!r.request) return r; const c = { ...r, lost, name, at: Date.now() }; keep(c); return c; }
 
   // One of these words instead of an email opens an example with made-up people. Nothing in it reaches the server.
   const EXAMPLES = { student: 'student', prof: 'professor', professor: 'professor', projector: 'projector', admin: 'admin' };
@@ -23,11 +23,11 @@
       if (v && !v.includes('@')) v += '@iiitsurat.ac.in';
       if (!v && phone) throw new Error('Type your roll number.');
       const c = sent(); if (c?.email === v && Date.now() - c.at < CodeStep.WAIT) return code(c); // came back within the wait: that code still works
-      try { const r = await send(v, asking); r.next === 'passkey' ? returning(v, r.asked) : code(r); } catch (x) { if (x.code === 'phone') return location.assign('/student'); if (x.code === 'browser') return put(Help.browser()); if (x.code === 'unknown' && phone) x.message = "That isn't on the college list. Type just your roll number, like ui24cs01. Still stuck? Tap Report a problem below."; throw x; }
+      try { const r = await send(v, asking); r.next === 'passkey' ? returning(v, r.asked) : code(r); } catch (x) { if (x.code === 'phone') return location.assign('/student'); if (x.code === 'browser') return put(Help.browser()); if (x.code === 'new' && !asking) return put(logo(64), CodeStep.hello(v, { send: async name => code(await send(v, false, null, name)), back: () => email(v) })); if (x.code === 'new') x.code = 'unknown'; if (x.code === 'unknown' && phone) x.message = "That isn't on the college list. Type just your roll number, like ui24cs01. Still stuck? Tap Report a problem below."; throw x; }
     }); } }, el('div.pill.panel', input, go)), !phone && el('p', { style: 'margin-top:1.1rem;font-weight:500' }, 'For professors'), e, !phone && el('a.btn.soft', { href: '/projector', style: 'margin-top:2.5rem' }, 'Projector login'));
   }
   function code(c) {
-    put(logo(64), CodeStep(c, { send: c => send(c.email, c.lost, c.request), back: () => email(c.email), async done(r) {
+    put(logo(64), CodeStep(c, { send: c => send(c.email, c.lost, c.request, c.name), back: () => email(c.email), async done(r) {
       keep(null);
       if (r.role !== 'student') location.replace(HOME[r.role]); else if (asking) { asking = false; try { await ask(); } catch (x) { if (r.next === 'register') setup(); else returning(c.email); NT.toast(x.message); } } else if (r.next === 'register') setup(); else if (c.lost) await request(); else returning(c.email);
     } }));

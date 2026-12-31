@@ -18,7 +18,7 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
   const asks = require('../lib/asks'), db = require('../lib/db'), { build } = require('../server'), qr = require('../lib/qr'), Phone = require('./phone'), codes = require('../lib/mail').capture();
   db.connect(url);
   await db.q('DROP SCHEMA public CASCADE'); await db.q('CREATE SCHEMA public'); await db.q(fs.readFileSync(path.join(__dirname, '../schema.sql'), 'utf8'));
-  await db.q('DROP TABLE report_images, reports, admin_log, mark_requests'); await db.q('ALTER TABLE professors DROP COLUMN seen_at'); await db.q('ALTER TABLE students DROP COLUMN tester'); await db.q('ALTER TABLE classrooms DROP COLUMN by_scan; ALTER TABLE roster DROP COLUMN joined_in, DROP COLUMN missed; ALTER TABLE sessions DROP COLUMN joins, DROP COLUMN took_out'); for (let i = 0; i < 2; i++) await require('../lib/upgrade')(); // the live database got this table later, and every start asks again
+  await db.q('DROP TABLE report_images, reports, admin_log, mark_requests'); await db.q('ALTER TABLE professors DROP COLUMN seen_at, DROP COLUMN self_added'); await db.q('ALTER TABLE students DROP COLUMN tester'); await db.q('ALTER TABLE classrooms DROP COLUMN by_scan; ALTER TABLE roster DROP COLUMN joined_in, DROP COLUMN missed; ALTER TABLE sessions DROP COLUMN joins, DROP COLUMN took_out'); for (let i = 0; i < 2; i++) await require('../lib/upgrade')(); // the live database got this table later, and every start asks again
   const N = 200, rolls = Array.from({ length: N }, (_, i) => 'UI24CS' + String(i + 1).padStart(3, '0')), mail = r => r.toLowerCase() + '@iiitsurat.ac.in';
   await db.q('INSERT INTO students (roll, name, email) SELECT x, $2 || x, lower(x) || $3 FROM unnest($1::text[]) x', [rolls, 'Student ', '@iiitsurat.ac.in']);
   await db.q(`INSERT INTO students (roll, name, email) VALUES ('UI24EC001','New Person','ui24ec001@iiitsurat.ac.in')`);
@@ -26,10 +26,10 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
   await db.q(`INSERT INTO admins (name, email) VALUES ('Admin','admin@iiitsurat.ac.in')`);
   const server = await new Promise(r => { const s = build().listen(0, '127.0.0.1', () => r(s)); }), base = `http://127.0.0.1:${server.address().port}/api`;
   const UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Mobile';
-  function browser(ua = UA) {
+  function browser(ua = UA, at = base) {
     const jar = {};
     const call = async (p, body, method, extra = {}) => {
-      const r = await fetch(base + p, { method: method || (body ? 'POST' : 'GET'), headers: { 'user-agent': ua, origin: 'http://localhost:3999', cookie: Object.entries(jar).map(x => x.join('=')).join('; '), ...(body || method ? { 'content-type': 'application/json' } : {}), ...extra }, body: body ? JSON.stringify(body) : method && method !== 'GET' ? '{}' : undefined });
+      const r = await fetch(at + p, { method: method || (body ? 'POST' : 'GET'), headers: { 'user-agent': ua, origin: 'http://localhost:3999', cookie: Object.entries(jar).map(x => x.join('=')).join('; '), ...(body || method ? { 'content-type': 'application/json' } : {}), ...extra }, body: body ? JSON.stringify(body) : method && method !== 'GET' ? '{}' : undefined });
       for (const c of r.headers.getSetCookie()) { const [k, v] = c.split(';')[0].split('='); if (v) jar[k] = v; else delete jar[k]; }
       const text = await r.text(); let data; try { data = JSON.parse(text); } catch { data = text; }
       return { status: r.status, data };
@@ -152,8 +152,8 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     const body = () => ({ marks: [{ id: randomUUID(), roll: old.roll, present: true }, { id: randomUUID(), roll: old.roll, present: false, undoes: old.id }], rolls: [rolls[0]], students: [{ roll: rolls[0] }], name: 'Changed', reason: 'x', approve: true, password: 'Another one 77', email: 'x@iiitsurat.ac.in', roll: 'UI24CS900' });
     const routes = [['', '../routes/classes'], ['', '../routes/scan'], ['/admin', '../routes/admin']].flatMap(([at, f]) => require(f).stack.filter(l => l.route).flatMap(l => Object.keys(l.route.methods).map(m => [m.toUpperCase(), at + l.route.path])));
     assert.ok(routes.length > 30, routes.length + ' addresses');
-    // Allowed by design: its own list of classrooms, and starting one.
-    const free = new Set(['GET /classrooms', 'POST /classrooms/:id/start']);
+    // Allowed by design: its own list of classrooms, starting one, and making a new empty one, which has a test of its own.
+    const free = new Set(['GET /classrooms', 'POST /classrooms', 'POST /classrooms/:id/start']);
     const sweep = async () => { for (const [m, p] of routes) {
       if (free.has(m + ' ' + p)) continue;
       const u = p.replace(':roll', rolls[0]).replace(/:\w+/, /classrooms/.test(p) ? room.id : past).replace(/:\w+/g, 'students'), r = await pc(u, m === 'GET' ? undefined : body(), m, X);
@@ -463,6 +463,25 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     await ok(go('/projector', { password: 'green mango 43' })); // this PC is known now, so strangers' guesses no longer matter
     // Nobody ended it: the PC is signed out together with the lecture.
     const three = await begin(); const old = m => db.q("UPDATE sessions SET started_at = now() - $2 * interval '1 minute', qr_closes_at = now() - ($2 - 10) * interval '1 minute' WHERE id = $1", [three, m]); await old(60); await require('../server').tidy(); assert.ok((await ok(pc('/me', undefined, 'GET', X))).user, 'marking by hand can go on for an hour'); await old(75); await require('../server').tidy(); assert.equal((await ok(pc('/me', undefined, 'GET', X))).user, null);
+  });
+  await t.test('a professor who is not on the list registers by logging in, and starts a first class on the classroom PC', async () => {
+    // An address of its own, because the test of guessed emails used up the shared one.
+    process.env.PROXIES = '1'; const far = await new Promise(r => { const s = build().listen(0, '127.0.0.1', () => r(s)); }); process.env.PROXIES = '0';
+    const X = { 'x-nt-screen': 'projector', 'x-forwarded-for': '5.5.5.5' }, pc = browser('Windows NT', `http://127.0.0.1:${far.address().port}/api`), go = (p, body) => pc(p, body, 'POST', X), email = 'new.teacher@iiitsurat.ac.in', count = async () => (await db.one('SELECT count(*)::int AS n FROM professors')).n, before = await count();
+    // Only a college address, and never one with a digit, because those are students'. Nobody who is turned off comes back this way.
+    for (const e of ['someone@gmail.com', 'ui23cs01@iiitsurat.ac.in', 'x@sub.iiitsurat.ac.in', 'someone@iiitsurat.ac.in.example.test']) assert.equal((await go('/code', { email: e, name: 'Dr. Some One' })).data.code, 'unknown', e);
+    await db.q(`INSERT INTO professors (name, email, active) VALUES ('Gone','gone@iiitsurat.ac.in',FALSE)`); assert.equal((await go('/code', { email: 'gone@iiitsurat.ac.in', name: 'Dr. Gone Away' })).data.code, 'unknown'); await db.q(`DELETE FROM professors WHERE email = 'gone@iiitsurat.ac.in'`);
+    // The name comes first, and nobody is registered before the code from that mailbox.
+    codes.delete(email); assert.equal((await go('/code', { email })).data.code, 'new'); assert.equal((await go('/code', { email, name: '12' })).status, 400); assert.equal(codes.has(email), false);
+    const { request } = await ok(go('/code', { email, name: 'Dr. New Teacher' })); assert.equal(await count(), before); assert.equal((await go('/code/verify', { request, code: codes.get(email) === '0000' ? '1111' : '0000', name: 'Dr. New Teacher' })).status, 400); assert.equal(await count(), before);
+    for (let i = 0; i < 2; i++) assert.equal((await ok(go('/code/verify', { request, code: codes.get(email), name: 'Dr.  New Teacher' }))).next, 'projector'); assert.equal(await count(), before + 1);
+    // The class is made by its name alone, whatever else is sent, and whoever scans is in.
+    assert.equal((await go('/classrooms', { name: ' ' })).status, 400); const c = await ok(go('/classrooms', { name: 'Physics', students: [{ roll: rolls[3] }] })); assert.deepEqual((await ok(pc('/classrooms', undefined, 'GET', X))).map(x => [x.name, x.students, x.by_scan]), [['Physics', 0, true]]);
+    const { session } = await ok(go(`/classrooms/${c.id}/start`, {})), s = people[170]; assert.equal((await ok(s.b('/scan', scan(session)))).result, 'present'); await ok(go(`/sessions/${session}/end`, {}));
+    // On their own page everything is there, but another person's passkey waits until an admin has confirmed them.
+    const own = browser('Windows NT'); await signIn(own, email); assert.equal((await ok(own('/me'))).user.name, 'Dr. New Teacher'); const lose = () => own(`/classrooms/${c.id}/students/${s.roll}/reset-passkey`, {}); assert.equal((await lose()).data.code, 'new');
+    const me = (await ok(admin('/admin/people/professors'))).find(p => p.email === email); assert.equal(me.self_added, true); assert.equal((await ok(admin('/admin/overview'))).professors_new, 1); assert.equal((await own(`/admin/people/professors/${me.id}/confirm`, {})).status, 403);
+    await ok(admin(`/admin/people/professors/${me.id}/confirm`, {})); assert.equal((await ok(admin('/admin/overview'))).professors_new, 0); assert.notEqual((await lose()).data.code, 'new'); far.closeAllConnections(); far.close();
   });
   await t.test('someone with a passkey gets no email, unless that phone is gone', async () => {
     const b = browser(), email = mail(rolls[30]); codes.delete(email);
