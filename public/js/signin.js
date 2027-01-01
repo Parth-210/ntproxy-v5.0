@@ -23,7 +23,7 @@
       if (v && !v.includes('@')) v += '@iiitsurat.ac.in';
       if (!v && phone) throw new Error('Type your roll number.');
       const c = sent(); if (c?.email === v && Date.now() - c.at < CodeStep.WAIT) return code(c); // came back within the wait: that code still works
-      try { const r = await send(v, asking); r.next === 'passkey' ? returning(v, r.asked) : code(r); } catch (x) { if (x.code === 'phone') return location.assign('/student'); if (x.code === 'browser') return put(Help.browser()); if (x.code === 'new' && !asking) return put(logo(64), CodeStep.hello(v, { send: async name => code(await send(v, false, null, name)), back: () => email(v) })); if (x.code === 'new') x.code = 'unknown'; if (x.code === 'unknown' && phone) x.message = "That isn't on the college list. Type just your roll number, like ui24cs01. Still stuck? Tap Report a problem below."; throw x; }
+      try { const r = await send(v, asking); r.next === 'passkey' ? returning(v, r.asked) : code(r); } catch (x) { if (x.code === 'phone') return location.assign('/student'); if (x.code === 'browser') return wrong(); if (x.code === 'new' && !asking) return put(logo(64), CodeStep.hello(v, { send: async name => code(await send(v, false, null, name)), back: () => email(v) })); if (x.code === 'new') x.code = 'unknown'; if (x.code === 'unknown' && phone) x.message = "That isn't on the college list. Type just your roll number, like ui24cs01. Still stuck? Tap Report a problem below."; throw x; }
     }); } }, el('div.pill.panel', input, go)), !phone && el('p', { style: 'margin-top:1.1rem;font-weight:500' }, 'For professors'), e, !phone && el('a.btn.soft', { href: '/projector', style: 'margin-top:2.5rem' }, 'Projector login'));
   }
   function code(c) {
@@ -49,17 +49,22 @@
       if (x.code !== 'no-passkey') throw x; saved('nt-pk', null); return email('', x.message); }
     mine(); home(r);
   }
+  // A page of its own for a passkey that will not work: it gathers what the phone can tell, and the student adds the rest.
+  let page; const load = (tag, at) => new Promise((ok, no) => { const s = el(tag, { ...at, onload: ok, onerror: () => { s.remove(); no(new Error("Can't connect. Check the internet and try again.")); } }); document.head.append(s); });
+  const openStuck = async back => { await (page ||= (async () => { await Promise.all([load('link', { rel: 'stylesheet', href: '/css/stuck.css' }), typeof Report === 'undefined' && load('script', { src: '/js/report.js' })]); await load('script', { src: '/js/stuck.js' }); })().catch(x => { page = null; throw x; })); await Stuck(main, back); };
+  const stuckPage = back => el('button.btn.soft.wide.getfix', { type: 'button', onclick: async e => { const free = NT.spin(e.currentTarget); try { await openStuck(back); } catch (x) { NT.toast(x.message); } finally { free(); } } }, 'Passkey not working? Get help');
+  const wrong = () => put(Help.browser(), stuckPage(start)); // this browser can't keep one
   // With the first failure the usual causes are listed too, and a second one is noted.
   const helped = (e, more) => { let n = 0; const box = more && el('div', { hidden: true }, more()); if (box) e.after(box); return x => { if (!x || x.offline || x.quick) return; if (box) { box.hidden = false; main.classList.add('tight'); } if (++n > 1) NT.note('Passkey failed twice: ' + x.message); }; };
   function setup() {
-    if (!Passkey.works()) return put(Help.browser());
+    if (!Passkey.works()) return wrong();
     const e = err(), b = el('button.btn.wide', 'Set up passkey'), lock = el('p.err', { role: 'status', hidden: true, style: 'margin-top:.9rem' }, Passkey.works() ? 'No screen lock or biometrics found. Set one up in phone settings.' : '');
     b.onclick = async () => stuck(await run(b, e, async () => {
       let r; try { r = await Passkey.create(); }
       catch (x) { if (x.code === 'has-passkey') return returning(); if ([401, 403].includes(x.status)) return email('', 'Type your roll number once more to finish.'); Passkey.prepareCreate(); throw x; } // saved after all, or signed out meanwhile
       mine(); r.scan ? home(r) : install();
     }));
-    put(round('finger'), el('h1', 'Set up passkey'), el('p.sub', held ? `Use your fingerprint, face or screen lock. You will then be marked present for ${held}.` : 'Sign in with your fingerprint, face or screen lock from now on. No more codes.'), b, lock, e); const stuck = helped(e, () => [calm(true), Help.passkey()]);
+    put(round('finger'), el('h1', 'Set up passkey'), el('p.sub', held ? `Use your fingerprint, face or screen lock. You will then be marked present for ${held}.` : 'Sign in with your fingerprint, face or screen lock from now on. No more codes.'), b, lock, e, Passkey.tries().length ? stuckPage(setup) : null); const stuck = helped(e, () => { main.querySelector('.getfix')?.remove(); return [calm(true), Help.passkey(), stuckPage(setup)]; });
     // Checked before the tap, and again when they come back from the settings.
     const look = async () => { if (!b.isConnected) return document.removeEventListener('visibilitychange', look); if (!document.hidden) lock.hidden = await Passkey.ready(); };
     document.addEventListener('visibilitychange', look); look(); Passkey.prepareCreate();
@@ -67,12 +72,12 @@
   }
   // This phone or this account already has a passkey, so there is no email step.
   function returning(to, asked) {
-    if (!Passkey.works()) return put(Help.browser());
+    if (!Passkey.works()) return wrong();
     const e = err(), b = el('button.btn.wide', { svg: 'finger' }, 'Use passkey'), other = link('Use email instead', () => email());
     b.onclick = async () => { const x = await run(b, e, () => usePasskey(to)); stuck(x); if (x?.cancelled) { other.className = 'btn soft wide'; other.textContent = 'Set up this phone'; } }; Passkey.prepareUse();
     put(logo(96), el('h1', to ? 'Use passkey' : held ? 'One more step' : 'NTProxy'), !to && !held && trust(), el('p.sub', asked ? 'Your reset request is waiting for approval. Your professor can also do it for you in class.' : to ? 'This account already has a passkey. Use the phone you set it up on.' : held ? `Your scan for ${held} is saved. Confirm that it's you.` : 'Sign in with your fingerprint, face or screen lock.'), b, e,
       to ? el('div.pair', link('Change email', () => email(to)), link('Lost or changed phone?', () => lost(to))) : other);
-    const stuck = helped(to ? e : other, () => [calm(false)]); // the way to fix it comes first
+    const stuck = helped(to ? e : other, () => [calm(false), stuckPage(() => returning(to, asked))]); // the way to fix it comes first
   }
   async function lost(to) {
     const c = await NT.ask('Ask for a reset?', 'We first send a code to your college email, to check that it is you. Your professor can also do it for you in class.', [{ text: 'Cancel', kind: 'soft' }, { text: 'Send code', run: () => send(to, true) }]);
@@ -92,5 +97,7 @@
 
   // A computer that has opened the projector login once goes there from now on. /#login still opens this one, and logging in here ends it.
   const start = () => { if (!navigator.cookieEnabled) return put(Help.cookies()); if (!phone && saved('nt-projector') && location.hash !== '#login') return location.replace('/projector'); const c = sent(); if (c) code(c); else if (phone && Passkey.works() && (saved('nt-pk') || navigator.standalone)) returning(); else email(); };
-  api('/me').then(({ user, scan }) => { held = scan || null; if (!user) start(); else if (user.kind === 'full') location.replace(HOME[user.role]); else user.next === 'register' ? setup() : returning(user.email, user.asked); }, start);
+  api('/me').then(({ user, scan }) => { held = scan || null; if (user?.kind === 'full') return location.replace(HOME[user.role]); const on = () => !user ? start() : user.next === 'register' ? setup() : returning(user.email, user.asked);
+    // #passkey: marked present by request, and now the passkey itself.
+    if (location.hash !== '#passkey') return on(); history.replaceState(null, '', '/'); openStuck(on).catch(x => { on(); NT.toast(x.message); }); }, start);
 })();

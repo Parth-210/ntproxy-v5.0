@@ -16,6 +16,8 @@ r.post('/report', h(async (req, res) => {
   limits.forEach(([l, k]) => l.hit(k));
   const ago = Math.min(7 * 864e5, Math.max(0, Number(b.ago) || 0)); // a note can wait on the phone until there is internet
   const details = { ua: clean(req.headers['user-agent'], 300), size: clean(b.size, 20), app: b.app === true, last: (Array.isArray(b.last) ? b.last : []).slice(-5).map(x => clean(x, 200)).filter(Boolean) };
+  // From the page for a passkey that will not work: only these, as plain text.
+  const k = typed && b.passkey; if (k && typeof k === 'object') details.passkey = { ...Object.fromEntries(['what', 'model', 'os', 'browser', 'lock', 'works', 'inside'].map(x => [x, clean(k[x], 120)])), tries: (Array.isArray(k.tries) ? k.tries : []).slice(-5).map(x => clean(x, 200)).filter(Boolean) };
   if (photos.blocked('all') || !u && strange.blocked('all')) pics = []; for (const _ of pics) { photos.hit('all'); if (!u) strange.hit('all'); }
   await tx(async run => { const [r] = await run(`INSERT INTO reports (at, typed, text, page, role, user_id, contact, details) VALUES (now() - $1 * interval '1 ms', $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
     [ago, typed, typed ? text : text.slice(0, 300), clean(b.page, 120), u?.role ?? null, u?.id ?? null, u ? null : clean(b.contact, 200) || null, JSON.stringify(details)]);

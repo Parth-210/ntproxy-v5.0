@@ -219,6 +219,10 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     const [four, only] = (await list()).typed; assert.equal(only.text, 'Photo only'); assert.deepEqual([only.photos, four.photos], [[0], [0, 1, 2]]);
     const at = `/admin/reports/${only.id}/photo/0`, raw = await fetch(base + at, { headers: { 'user-agent': 'Windows NT', cookie: Object.entries(admin.jar).map(x => x.join('=')).join('; ') } }); assert.equal(raw.headers.get('content-type'), 'image/jpeg'); assert.equal((await raw.arrayBuffer()).byteLength, 504);
     for (const b of [people[7].b, prof, nobody]) assert.ok([401, 403].includes((await b(at)).status)); assert.equal((await admin(`/admin/reports/${only.id}/photo/5`)).status, 404);
+    // The page for a passkey that will not work: what the phone told is kept as plain text, and a later passkey shows.
+    await ok(people[8].b('/report', { typed: true, text: 'No create options', page: '/', passkey: { what: 'It shows an error message', model: 'Redmi', lock: 'Not found', evil: 'x', os: { a: 1 }, tries: ['one', 7, {}, 'x'.repeat(900)] } })); const pk = (await list()).typed[0];
+    assert.equal(pk.roll, rolls[8]); assert.equal(pk.keyed, false); assert.deepEqual([pk.details.passkey.what, pk.details.passkey.model, pk.details.passkey.os, pk.details.passkey.evil, pk.details.passkey.tries.map(x => x.length)], ['It shows an error message', 'Redmi', '', undefined, [3, 1, 200]]);
+    await db.q('UPDATE reports SET at = $1 WHERE id = $2', ['2020-01-01', pk.id]); assert.equal((await list()).typed.find(r => r.id === pk.id).keyed, !!(await db.one('SELECT 1 FROM passkeys WHERE student_id = (SELECT id FROM students WHERE roll = $1)', [rolls[8]]))); assert.equal(only.details.passkey, undefined);
     // A missing table never stops the rest of the page.
     await db.q('ALTER TABLE reports RENAME TO x'); assert.equal((await ok(admin('/admin/overview'))).reports, 0); await db.q('ALTER TABLE x RENAME TO reports');
   });

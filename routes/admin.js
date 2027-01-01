@@ -74,7 +74,7 @@ r.post('/resets/:id', h(req => tx(async run => {
 })));
 
 // What people reported, and what the pages noted by themselves.
-r.get('/reports', h(async req => { const get = (typed, n) => q(`SELECT r.*, COALESCE(s.name, p.name, a.name) AS name, COALESCE(s.email, p.email, a.email) AS email, s.roll, ARRAY(SELECT n FROM report_images WHERE report_id = r.id ORDER BY n) AS photos FROM reports r
+r.get('/reports', h(async req => { const get = (typed, n) => q(`SELECT r.*, COALESCE(s.name, p.name, a.name) AS name, COALESCE(s.email, p.email, a.email) AS email, s.roll, EXISTS (SELECT 1 FROM passkeys k WHERE r.role = 'student' AND k.student_id = r.user_id AND k.created_at > r.at) AS keyed, ARRAY(SELECT n FROM report_images WHERE report_id = r.id ORDER BY n) AS photos FROM reports r
     LEFT JOIN students s ON r.role = 'student' AND s.id = r.user_id LEFT JOIN professors p ON r.role = 'professor' AND p.id = r.user_id LEFT JOIN admins a ON r.role = 'admin' AND a.id = r.user_id
   WHERE r.typed = $1 AND (r.done_at IS NOT NULL) = $2 ORDER BY r.at DESC LIMIT $3`, [typed, req.query.done === '1', n]); const [typed, noted] = await Promise.all([get(true, 300), get(false, 1000)]); return { typed, noted }; }));
 r.get('/reports/:id/photo/:n', h(async (req, res) => { const x = await one('SELECT data FROM report_images WHERE report_id = $1 AND n = $2', [id(req.params.id), id(req.params.n)]) || fail(404, 'Not found.'); res.set('Cache-Control', 'private, max-age=86400').type('jpeg').send(x.data); }));
