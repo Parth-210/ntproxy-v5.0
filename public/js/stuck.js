@@ -11,8 +11,8 @@ const Stuck = (() => {
     return { model: more?.model || (Help.ios ? 'iPhone' : first(/Android [\d.]+; ([^;)]+?)(?: Build|\))/, ua).replace(/^K$/, '')), os: Help.ios ? `iOS ${first(/OS ([\d_]+)/, ua)}` : android ? `Android ${android}` : 'Not known',
       browser: b ? `${b[0]} ${(b[0] === 'Chrome' && full('Google Chrome')) || first(b[1], ua)}` : 'Not known', lock: await Passkey.ready() ? 'Found' : 'Not found', works: window.PublicKeyCredential ? 'Yes' : 'No', inside: Help.app ? 'Inside another app' : Help.inside ? 'Installed app' : 'Browser', tries: Passkey.tries() };
   }
-  // into: the page. again: back to the passkey.
-  return async (into, again) => {
+  // into: the page. again: back to the passkey. on: to their attendance, for who is signed in.
+  return async (into, again, on) => {
     const [me, got] = await Promise.all([Promise.race([api('/me').then(r => r.user, () => null), new Promise(r => setTimeout(r, 2500, null))]), look()]);
     const bad = el('p.err', { role: 'alert' }), pick = el('div.whats', { role: 'radiogroup', 'aria-label': 'What happens' }, WHAT.map(w => el('button', { type: 'button', role: 'radio', 'aria-checked': String(w === chosen), onclick: e => { chosen = w; bad.textContent = ''; for (const b of pick.children) b.setAttribute('aria-checked', String(b === e.currentTarget)); } }, w)));
     const model = el('input.field', { maxlength: 80, placeholder: 'Like Redmi Note 12', 'aria-label': 'Your phone', autocomplete: 'off', oninput: () => { phone = model.value; } }), text = el('textarea.field', { rows: 3, maxlength: 1500, placeholder: 'What the message says, or what you tried', 'aria-label': 'Anything else', oninput: () => { draft = text.value; } });
@@ -24,12 +24,12 @@ const Stuck = (() => {
       const free = NT.spin(send); bad.textContent = '';
       try {
         await shots.wait(); await api('/report', { timeout: 60000, body: { typed: true, text: text.value.trim() || chosen, photos: shots.list(), contact: who ? who.value : undefined, last: NT.last(), ...NT.place(), passkey: { ...got, what: chosen, model: model.value } } });
-        chosen = draft = ''; shots.clear(); into.replaceChildren(el('div.stuck.sent', el('span.badge', { svg: 'check' }), el('h1', 'Sent'), el('p.sub', 'You may get an answer on your college email. Until then, your professor can mark you present in class.'), el('button.btn.wide', { type: 'button', onclick: again }, 'Try the passkey again'))); scrollTo(0, 0);
+        chosen = draft = ''; shots.clear(); into.replaceChildren(el('div.stuck.sent', el('span.badge', { svg: 'check' }), el('h1', 'Sent'), el('p.sub', 'You may get an answer on your college email. Until then, your professor can mark you present in class.'), me && on ? el('button.btn.wide', { type: 'button', onclick: on }, 'My attendance') : '', el(me && on ? 'button.btn.soft.wide' : 'button.btn.wide', { type: 'button', onclick: again }, 'Try the passkey again'))); scrollTo(0, 0);
       } catch (x) { bad.textContent = x.message; } finally { free(); }
     };
     into.classList.remove('tight');
     into.replaceChildren(el('div.stuck', el('h1', 'Get help with your passkey'), el('p.sub', 'Two taps are enough. The more you add, the faster it gets fixed.'), el('b', 'What happens?'), pick, who && [el('b', 'Who are you?'), who], el('b', 'Your phone'), model,
       el('b', 'Anything else?'), text, shots.shown, shots.more, shots.file, el('b', 'Sent along by itself'), el('div.panel.found', row('System', got.os), row('Browser', got.browser), row('Screen lock', got.lock, got.lock !== 'Found'), got.works === 'No' && row('Passkeys', 'Not supported', true), got.inside === 'Inside another app' && row('Opened', got.inside, true), row('Passkey tries', n ? `${n} failed` : 'None on this phone')),
-      bad, send, el('button.link.back', { type: 'button', onclick: again }, 'Back'))); scrollTo(0, 0);
+      bad, send, el('div.pair', el('button.link.back', { type: 'button', onclick: again }, 'Back'), me && on ? el('button.link', { type: 'button', onclick: on }, 'My attendance') : ''))); scrollTo(0, 0);
   };
 })();

@@ -2,7 +2,7 @@ const { randomBytes, randomUUID } = require('crypto');
 const wa = require('@simplewebauthn/server');
 const { q, one, tx } = require('../lib/db');
 const { h, fail, limiter, text } = require('../lib/http');
-const { signIn, signOut, stay, load, need, seal, unseal, cookies, setCookie, sha, codeFor, projectorKey, wantsProjector } = require('../lib/auth');
+const { signIn, signOut, stay, stayToLook, LIFE, load, need, seal, unseal, cookies, setCookie, sha, codeFor, projectorKey, wantsProjector } = require('../lib/auth');
 const { sendCode, sendWelcome } = require('../lib/mail');
 const { ROLL, clean } = require('../lib/csv');
 const device = require('../lib/device');
@@ -107,7 +107,7 @@ r.get('/me', h(async (req, res) => {
   const u = await load(req, res);
   return { scan: u?.kind !== 'full' && unseal('scan', cookies(req).nt_scan)?.name || undefined, user: u && { role: u.role, name: u.name, email: u.email, roll: u.roll || undefined, kind: u.kind, session: u.session_id || undefined,
     // Where a student who confirmed their code stopped, and how long a classroom PC stays signed in.
-    next: u.kind === 'setup' ? (await hasPasskey(u.id) ? 'passkey' : 'register') : undefined, asked: u.kind === 'setup' ? await asked(u.id) : undefined, left: u.kind === 'projector' ? u.expires_at - Date.now() : undefined } };
+    next: u.kind === 'setup' ? (await hasPasskey(u.id) ? 'passkey' : 'register') : undefined, asked: u.kind === 'setup' ? await asked(u.id) : undefined, look: u.kind === 'setup' && u.expires_at - Date.now() > LIFE.setup || undefined, left: u.kind === 'projector' ? u.expires_at - Date.now() : undefined } };
 }));
 // For the projector's login page, which anyone can open: only how many different students were marked present today, in India,
 // and only above 100. One count a minute, however many screens ask.
@@ -142,7 +142,7 @@ r.post('/passkey/register', need('setup'), h(async (req, res) => {
   const k = v.registrationInfo.credential;
   const saved = await one('INSERT INTO passkeys (id, student_id, public_key, counter, transports, last_used_at) VALUES ($1,$2,$3,$4,$5, now()) ON CONFLICT DO NOTHING RETURNING id', [k.id, req.user.id, Buffer.from(k.publicKey), k.counter, k.transports || []]);
   if (!saved) fail(409, 'You already have a passkey. Use it to sign in.', 'has-passkey');
-  await q('DELETE FROM logins WHERE token_hash = $1', [req.user.token_hash]);
+  await q(`DELETE FROM logins WHERE role = 'student' AND user_id = $1 AND kind = 'setup'`, [req.user.id]);
   await signIn(res, 'student', req.user.id);
   return { ok: true, ...(await scanWith(req, res, { id: req.user.id, roll: req.user.roll })) };
 }));
@@ -176,6 +176,7 @@ async function scanWith(req, res, student) {
   const t = unseal('scan', held), scan = t ? await recordScan(t.session, student, t.at) : { result: 'late' };
   setCookie(res, 'nt_scan', '', 0); return { scan };
 }
+r.post('/passkey/later', need('setup'), h(async (req, res) => { await stayToLook(req, res); return { ok: true }; }));
 r.post('/passkey/reset', need('setup'), h(async req => {
   if (!await hasPasskey(req.user.id)) fail(409, 'You have no passkey to reset.');
   await q('INSERT INTO reset_requests (student_id) VALUES ($1) ON CONFLICT DO NOTHING', [req.user.id]);

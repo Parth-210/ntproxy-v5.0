@@ -532,6 +532,21 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     await ok(admin(at + '/reset-passkey', {})); assert.equal((await ok(people[61].b('/me'))).user, null); assert.equal((await admin(at + '/reset-passkey', {})).status, 404); assert.equal((await ok(admin(at))).ready, false);
     const log = (await ok(admin('/admin/history'))).find(r => r.type === 'passkeys' && r.link === 'students=' + id); assert.deepEqual([log.what, log.professor, log.by], ['Reset passkey', false, 'Admin']); assert.equal((await ok(admin('/admin/people/students/' + rolls[61].toLowerCase()))).id, id, 'the roll number works too'); assert.equal((await signIn(browser(), mail(rolls[61]))).next, 'register');
   });
+  await t.test('without a passkey a student sees everything, but a scan never marks them', async () => {
+    const roll = rolls[61], b = browser(), other = browser(), now = async () => db.one('SELECT present, source FROM attendance WHERE session_id = $1 AND roll = $2', [session, roll]); await signIn(b, mail(roll)); await signIn(other, mail(roll));
+    assert.equal((await ok(b('/me'))).user.look, undefined); await ok(b('/passkey/later', {})); const { user } = await ok(b('/me')); assert.deepEqual([user.kind, user.look, user.next], ['setup', true, 'register']);
+    const l = await ok(b('/my/classes')); assert.equal(l.length, 2); assert.ok(Array.isArray(await ok(b('/my/classes/' + l[0].id))));
+    // Their own class is running. The scan is refused, and only the professor's yes marks them.
+    const { session } = await ok(prof(`/classrooms/${l[0].id}/start`, {})), s = await b('/scan', scan(session)); assert.deepEqual([s.status, s.data.code], [401, 'verify']); assert.equal((await now()).present, false);
+    await db.q("UPDATE logins SET expires_at = now() + interval '5 minutes' WHERE kind = 'setup'"); const w = await ok(b('/my/request', { why: 'passkey' })); assert.equal(w.state, 'waiting'); assert.equal((await ok(b('/me'))).user.look, true, 'asking lets them in to look'); assert.equal((await now()).present, false);
+    await ok(prof('/requests/' + w.id, { approve: true })); assert.deepEqual(await now(), { present: true, source: 'professor' }); assert.equal((await ok(b('/my/classes'))).find(c => c.id === l[0].id).present, l[0].present + 1);
+    // That scan is still held on the phone, but the next class is the one they ask for.
+    await ok(prof(`/sessions/${session}/end`, {})); const next = (await ok(prof(`/classrooms/${l[1].id}/start`, {}))).session, w2 = await ok(b('/my/request', { why: 'passkey' })); assert.deepEqual([w2.session, w2.state], [next, 'waiting']); await ok(prof(`/sessions/${next}/end`, {}));
+    assert.equal((await people[0].b('/passkey/later', {})).status, 403); assert.equal((await browser()('/passkey/later', {})).status, 401); assert.equal((await prof('/my/classes')).status, 403);
+    // Setting up the passkey makes it a full login, and ends the others that only look.
+    const ph = Phone('http://localhost:3999', 'localhost'), o = await ok(b('/passkey/register/options', {})); await ok(b('/passkey/register', { id: o.id, response: ph.create(o.options) })); assert.equal((await ok(b('/me'))).user.kind, 'full'); assert.equal((await ok(other('/me'))).user, null);
+    for (const x of ['mark_requests', 'attendance_log', 'attendance', 'session_log']) await db.q(`DELETE FROM ${x} WHERE session_id = ANY($1)`, [[session, next]]); await db.q('DELETE FROM sessions WHERE id = ANY($1)', [[session, next]]);
+  });
   await t.test('a student sees their own classes, and an approved reset removes the passkey', async () => {
     const [c] = await ok(people[0].b('/my/classes')); assert.equal(c.name, 'DSA'); assert.equal(c.held, 3); assert.equal((await ok(people[0].b('/my/classes/' + room.id))).length, 3);
     const b = browser(); assert.equal((await signIn(b, mail(rolls[1]), true)).next, 'passkey'); await ok(b('/passkey/reset', {})); await ok(b('/passkey/reset', {})); assert.equal((await ok(b('/me'))).user.asked, true); assert.equal((await ok(browser()('/code', { email: mail(rolls[1]) }))).asked, true);

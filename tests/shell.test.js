@@ -16,7 +16,7 @@ test('students and professors never read the word admin', () => {
 test('the install screen never slows a scan down', () => {
   const read = f => fs.readFileSync(path.join(__dirname, '../public', f), 'utf8'), scan = read('js/scan.js');
   assert.doesNotMatch(read('s.html'), /install|getapp|manifest/); assert.doesNotMatch(read('student.html') + read('index.html'), /getapp/);
-  assert.ok(scan.indexOf('/js/install.js') > scan.indexOf("r.result !== 'present'") && scan.includes("r.result !== 'present'")); assert.match(read('js/student.js'), /r\.result === 'present' \? Install\.big\(on\) : on\(\)/);
+  assert.ok(scan.indexOf('/js/install.js') > scan.indexOf("r.result !== 'present'") && scan.includes("r.result !== 'present'")); assert.match(read('js/student.js'), /r\.result === 'present' && !locked\(\) \? Install\.big\(on\) : on\(\)/);
 });
 // The classroom computer's app must open on the projector password, and stay apart from the student app, also by its icon.
 test('the projector app opens on the password page', () => {
