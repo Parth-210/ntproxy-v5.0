@@ -40,7 +40,7 @@ r.get('/overview', h(async () => ({
       (SELECT count(DISTINCT r.roll)::int FROM roster r JOIN classrooms c ON c.id = r.classroom_id WHERE c.professor_id = p.id) AS students, EXISTS (SELECT 1 FROM sessions s JOIN classrooms c ON c.id = s.classroom_id WHERE c.professor_id = p.id AND s.ended_at IS NULL) AS live
     FROM professors p WHERE p.active AND p.self_added ORDER BY p.created_at DESC, p.id DESC LIMIT 200`),
   live: await q(short('s.ended_at IS NULL')), latest: (await q(short(counted))).slice(0, 6),
-  reports: (await one('SELECT count(*)::int AS n FROM reports WHERE typed AND done_at IS NULL').catch(() => null))?.n || 0
+  reports: (await one(`SELECT count(*)::int AS n FROM reports WHERE typed AND details->>'feedback' IS NULL AND done_at IS NULL`).catch(() => null))?.n || 0
 })));
 const rooms = (where = 'true', v) => q(`WITH ${OK}, t AS (SELECT ok.classroom_id, count(*) AS held, count(*) FILTER (WHERE a.present) AS present FROM ok JOIN attendance a ON a.session_id = ok.id GROUP BY 1)
   SELECT c.id, c.name, c.archived_at, c.professor_id, p.name AS professor, (SELECT count(*)::int FROM roster WHERE classroom_id = c.id) AS students,
@@ -83,9 +83,11 @@ r.get('/logins', h(async req => {
     SELECT a.*, count(*) OVER ()::int AS total, (count(*) FILTER (WHERE at >= date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata') OVER ())::int AS today FROM a WHERE at IS NOT NULL ORDER BY at DESC, role, id LIMIT $1`, [Math.min(5000, Math.max(1, parseInt(req.query.n, 10) || 100))]);
   return { total: l[0]?.total || 0, today: l[0]?.today || 0, people: l.map(({ total, today, ...p }) => p) };
 }));
-r.get('/reports', h(async req => { const get = (typed, n) => q(`SELECT r.*, COALESCE(s.name, p.name, a.name) AS name, COALESCE(s.email, p.email, a.email) AS email, s.roll, EXISTS (SELECT 1 FROM passkeys k WHERE r.role = 'student' AND k.student_id = r.user_id AND k.created_at > r.at) AS keyed, ARRAY(SELECT n FROM report_images WHERE report_id = r.id ORDER BY n) AS photos FROM reports r
+r.get('/reports', h(async req => { const get = (typed, n, face = false) => q(`SELECT r.*, COALESCE(s.name, p.name, a.name) AS name, COALESCE(s.email, p.email, a.email) AS email, s.roll, EXISTS (SELECT 1 FROM passkeys k WHERE r.role = 'student' AND k.student_id = r.user_id AND k.created_at > r.at) AS keyed, ARRAY(SELECT n FROM report_images WHERE report_id = r.id ORDER BY n) AS photos FROM reports r
     LEFT JOIN students s ON r.role = 'student' AND s.id = r.user_id LEFT JOIN professors p ON r.role = 'professor' AND p.id = r.user_id LEFT JOIN admins a ON r.role = 'admin' AND a.id = r.user_id
-  WHERE r.typed = $1 AND (r.done_at IS NOT NULL) = $2 ORDER BY r.at DESC LIMIT $3`, [typed, req.query.done === '1', n]); const [typed, noted] = await Promise.all([get(true, 300), get(false, 1000)]); return { typed, noted }; }));
+  WHERE r.typed = $1 AND (r.done_at IS NOT NULL) = $2 AND (r.details->>'feedback' IS NOT NULL) = $4 ORDER BY r.at DESC LIMIT $3`, [typed, req.query.done === '1', n, face]);
+  const [typed, noted, feedback, faces] = await Promise.all([get(true, 300), get(false, 1000), get(true, 500, true), q(`SELECT details->>'feedback' AS face, count(*)::int AS n FROM reports WHERE details->>'feedback' IS NOT NULL GROUP BY 1`)]);
+  return { typed, noted, feedback, faces: Object.fromEntries(faces.map(f => [f.face, f.n])) }; }));
 r.get('/reports/:id/photo/:n', h(async (req, res) => { const x = await one('SELECT data FROM report_images WHERE report_id = $1 AND n = $2', [id(req.params.id), id(req.params.n)]) || fail(404, 'Not found.'); res.set('Cache-Control', 'private, max-age=86400').type('jpeg').send(x.data); }));
 r.post('/reports', h(async req => { const ids = (Array.isArray(req.body.ids) ? req.body.ids : []).slice(0, 1000).map(id); await q(`UPDATE reports SET done_at = CASE WHEN $2 THEN now() END WHERE id = ANY($1::bigint[])`, [ids, req.body.done === true]); return { ok: true }; }));
 

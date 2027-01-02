@@ -21,6 +21,14 @@ const Report = (() => {
     return { file, shown, more, take, tell: e => { bad = e; }, wait: () => busy, count: () => pics.length, list: () => pics.map(p => p.slice(p.indexOf(',') + 1)), clear: () => { pics = []; draw(); } };
   }
   const pics = photos();
+  // How someone likes it: a face, and words only if they want.
+  const FACES = [['bad', 'Bad'], ['okay', 'Okay'], ['good', 'Good']];
+  async function feedback() {
+    if (document.querySelector('dialog.report')) return; let chosen = null;
+    const text = el('textarea.field', { rows: 3, maxlength: 2000, placeholder: 'Anything to add? (optional)', 'aria-label': 'Anything to add' }), bad = el('p.err', { role: 'alert' });
+    const faces = el('div.faces', { role: 'group', 'aria-label': 'How do you like NTProxy?' }, FACES.map(([k, n]) => el('button', { type: 'button', svg: k, 'aria-pressed': 'false', onclick: e => { chosen = k; bad.textContent = ''; for (const b of faces.children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); } }, n)));
+    if (await ask('How do you like NTProxy?', el('div', faces, text, bad), [{ text: 'Cancel', kind: 'soft' }, { text: 'Send', value: true, run: async () => { if (!chosen) throw new Error('Tap a face first.'); await api('/report', { body: { typed: true, feedback: chosen, text: text.value, ...NT.place() } }); return true; } }], 'report')) toast('Thank you!');
+  }
   return Object.assign(async () => {
     if (document.querySelector('dialog.report')) return;
     const me = await Promise.race([api('/me').then(r => r.user, () => null), new Promise(r => setTimeout(r, 2000, null))]);
@@ -33,5 +41,5 @@ const Report = (() => {
         await api('/report', { timeout: 60000, body: { typed: true, text: text.value, photos: pics.list(), contact: who ? who.value : undefined, last: NT.last(), ...NT.place() } }); return true;
       } }], 'report');
     text.focus(); if (await done) { draft = ''; pics.clear(); toast('Sent. Thank you!'); }
-  }, { photos });
+  }, { photos, feedback });
 })();
