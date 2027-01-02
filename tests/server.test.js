@@ -200,6 +200,17 @@ test('server', { skip: local ? false : 'set TEST_DATABASE_URL to a local databas
     await ok(set(prof, true)); assert.deepEqual(await seen(), [2, 1, -2, false]); await ok(set(prof, false)); assert.deepEqual(await seen(), [1, 1, 0, true]);
     assert.equal((await ok(prof('/sessions/' + good))).decided, null); await assert.rejects(db.q("INSERT INTO session_log (session_id, counts, source, actor_id) VALUES ($1, true, 'admin', 1)", [good]), /check/);
   });
+  await t.test('the admin sees who logged in, each person once and the latest first', async () => {
+    const all = await ok(admin('/admin/logins?n=5000')), { people: l } = all, keys = l.map(p => p.role + p.id); assert.equal(new Set(keys).size, l.length); assert.equal(all.total, l.length); assert.equal(all.today, l.length);
+    assert.deepEqual(l.map(p => +new Date(p.at)), l.map(p => +new Date(p.at)).sort((a, b) => b - a)); assert.ok(l.some(p => p.role === 'professor' && p.name === 'Prof One')); assert.ok(l.filter(p => p.role === 'student').length >= 200); assert.ok(!l.some(p => p.role === 'admin'));
+    const last = l.at(-1); await db.q('INSERT INTO logins (token_hash, role, user_id, expires_at) VALUES ($1, $2, $3, now() + interval \'1 day\')', ['again', last.role, last.id]);
+    const top = await ok(admin('/admin/logins?n=3')); assert.equal(top.people.length, 3); assert.equal(top.total, l.length); assert.equal(top.people[0].role + top.people[0].id, last.role + last.id); assert.equal(top.people[0].total, undefined); await db.q("DELETE FROM logins WHERE token_hash = 'again'");
+    // Someone half way through setting up is not in yet, and a login on a classroom PC is not one of its own.
+    const [x] = await db.q("SELECT id FROM students WHERE active AND id NOT IN (SELECT student_id FROM passkeys) AND id NOT IN (SELECT user_id FROM logins WHERE role = 'student') LIMIT 1"); assert.ok(x);
+    const has = async () => (await ok(admin('/admin/logins?n=5000'))).people.find(p => p.role === 'student' && p.id === x.id); await db.q("INSERT INTO logins (token_hash, role, user_id, kind, expires_at) VALUES ('half', 'student', $1, 'setup', now() + interval '20 minutes')", [x.id]); assert.equal(await has(), undefined);
+    await db.q("UPDATE logins SET expires_at = now() + interval '30 days' WHERE token_hash = 'half'"); assert.equal((await has()).ready, false); await db.q("DELETE FROM logins WHERE token_hash = 'half'");
+    for (const b of [people[5].b, prof, browser()]) assert.ok([401, 403].includes((await b('/admin/logins')).status));
+  });
   await t.test('anyone can report a problem, and only an admin reads them', async () => {
     const student = people[5].b, nobody = browser(), list = async d => ok(admin('/admin/reports' + (d ? '?done=1' : ''))), before = (await ok(admin('/admin/overview'))).reports;
     await ok(student('/report', { typed: true, text: '  It says \0the code has changed\ud83d ', page: '/student', size: '360x740', app: true, last: ['10:00 POST /scan: old', 7, null, 'x'.repeat(900)], role: 'admin', user_id: 1 }));

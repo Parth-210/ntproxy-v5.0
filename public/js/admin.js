@@ -1,8 +1,8 @@
 (() => {
   const { api, el, icon, $, ask, toast, when, menu, nothing } = NT, main = $('#main');
   const err = () => el('p.err', { role: 'alert', style: 'margin-top:.9rem' }), chip = (t, k) => el('span.chip' + (k ? '.' + k : ''), t), BY = { s: 'Scan', p: 'Professor', a: 'Admin' };
-  const PAGES = { overview: 'Overview', students: 'Students', professors: 'Professors', classrooms: 'Classrooms', lectures: 'Sessions', stats: 'Stats', history: 'History', reports: 'Problems', admins: 'Admins' };
-  const ICON = { overview: 'home', classrooms: 'people', lectures: 'clock', students: 'cap', professors: 'me', admins: 'shield', stats: 'chart', history: 'edit', reports: 'flag' }, OLD = { resets: 'overview', changes: 'history' };
+  const PAGES = { overview: 'Overview', logins: 'Logins', students: 'Students', professors: 'Professors', classrooms: 'Classrooms', lectures: 'Sessions', stats: 'Stats', history: 'History', reports: 'Problems', admins: 'Admins' };
+  const ICON = { overview: 'home', logins: 'finger', classrooms: 'people', lectures: 'clock', students: 'cap', professors: 'me', admins: 'shield', stats: 'chart', history: 'edit', reports: 'flag' }, OLD = { resets: 'overview', changes: 'history' };
   // Gone once everyone has done it.
   const share = (n, of, what, to) => n < of && el('a', { href: '#' + to }, el('b.num', pct(n, of) || '0%'), el('span.mut', `${n} of ${of} ${what}`), el('div.meter', el('i', { style: `width:${pct(n, of) || 0}` })));
   // On a phone there are no headings, so the chip says what is set up.
@@ -21,6 +21,7 @@
   const PHONE = matchMedia('(max-width:860px)'), WAIT = 'These students cannot sign in on a new phone until you decide.', resets = l => table(l, [['Student', r => r.name], ['Roll number', r => r.roll], ['Asked', r => when(r.created_at)], ['Times so far', r => r.asked, 1], ['', r => el('span.two', el('button.btn.small', { onclick: () => decide(r, true) }, 'Approve'), el('button.btn.soft.small', { onclick: () => decide(r, false) }, 'Reject')), 1]], r => r.name, r => { location.hash = 'students=' + r.student; }).body;
   PHONE.onchange = () => { if (at === 'overview') route(); };
 
+  let upTo = 100, since = null; // how many logins are shown, and up to when they were seen before
   const views = {
     async overview() {
       const o = await api('/admin/overview'), cell = (n, t, to) => el('a', { href: '#' + to }, el('b.num', n), el('span.mut', t));
@@ -75,6 +76,16 @@
       const d = await api('/admin/stats'); if (!d.sessions.length) return page('Stats', '', null, nothing('chart', 'No stats yet', 'They appear here after the first sessions: attendance by week, day and time, who is falling behind, and more.'));
       const box = el('div'), draw = () => { const { ask } = List.at(); box.replaceChildren(...Stats.draw(d, { ask, table, meter, put: (k, v) => { v ? ask.set(k, v) : ask.delete(k); const h = '#stats' + ([...ask].length ? '?' + ask : ''); List.last.stats = h; history.replaceState(history.state, '', h); draw(); box.querySelector(`[aria-label="${{ period: 'Period', batch: 'All batches', branch: 'All branches' }[k]}"]`).focus(); } })); }; draw();
       page('Stats', `Every session that counts, as of ${when(d.at, { hour: 'numeric', minute: '2-digit' })}`, null, box);
+    },
+    // Who logged in, like notifications. A dot marks whoever came since this page was last opened.
+    async logins() {
+      const old = main.querySelector('.feed'), { total, today, people } = await api('/admin/logins?n=' + upTo); if (!old) since = NT.saved('nt-logins') || people[0]?.at;
+      const had = old && new Set([...old.querySelectorAll('a')].map(a => a.dataset.k)), now = Date.now(), dayOf = d => NT.day(d), T = dayOf(now), Y = dayOf(now - 864e5), days = new Map(); if (people[0]) NT.saved('nt-logins', people[0].at);
+      const ago = d => { const m = Math.floor((now - new Date(d)) / 6e4); return m < 1 ? 'Just now' : m < 60 ? m + ' min ago' : when(d, { hour: 'numeric', minute: '2-digit' }); };
+      for (const p of people) { const d = dayOf(p.at); days.set(d, [...(days.get(d) || []), p]); }
+      const row = p => { const k = p.role + p.id + p.at; return el('a' + (had && !had.has(k) ? '.in' : ''), { href: `#${p.role}s=${p.id}`, 'data-k': k }, el('i' + (p.role === 'professor' ? '.prof' : ''), { 'aria-hidden': 'true' }, NT.initials(p.name)), el('span', el('b', p.name), el('small', [p.role === 'professor' ? 'Professor' : p.roll, !p.ready && 'no passkey yet'].filter(Boolean).join(', '))), el('time', p.at > since && el('em', { role: 'img', 'aria-label': 'New' }), ago(p.at))); };
+      page('Logins', total ? `${today} today` : '', null, total ? el('div.feed', [...days].flatMap(([d, l]) => [el('h2.sec', d === T ? 'Today' : d === Y ? 'Yesterday' : when(l[0].at, { weekday: 'long', day: 'numeric', month: 'long' })), el('div', l.map(row))])) : nothing('finger', 'Nobody yet', 'Students and professors appear here as they log in.'),
+        total > people.length ? el('button.btn.soft.wide', { style: 'margin-top:1.2rem', onclick: e => { NT.spin(e.currentTarget); upTo += 100; route(); } }, 'Show more') : '');
     },
     async history() {
       const l = await api('/admin/history'), TYPE = [['attendance', 'Attendance'], ['sessions', 'Sessions'], ['passkeys', 'Passkey resets'], ['classes', 'Classes'], ['people', 'People']];
@@ -297,7 +308,7 @@
   function sheet(on) { $('#side').classList.toggle('open', on); for (const b of [$('#burger'), $('#bar button')]) b?.setAttribute('aria-expanded', String(on)); if (on) $('#acct').focus({ preventScroll: true, focusVisible: false }); }
   $('#side').onclick = e => { if (e.target === e.currentTarget) sheet(false); }; addEventListener('keydown', e => { if (e.key === 'Escape' && !document.querySelector('dialog,.menu')) sheet(false); });
   // Classes that are running now fill up while someone watches.
-  setInterval(() => { if ((at === 'overview' || at?.startsWith('requests')) && !document.hidden && !document.querySelector('dialog,.menu')) route(); }, 20e3);
+  setInterval(() => { if ((at === 'overview' || at === 'logins' || at?.startsWith('requests')) && !document.hidden && !document.querySelector('dialog,.menu')) route(); }, 20e3);
   $('#burger').innerHTML = icon('menu'); $('#burger').onclick = () => sheet(!$('#side').classList.contains('open')); $('#acct .more').innerHTML = icon('dots');
   $('#acct').onclick = e => { const dark = document.documentElement.dataset.theme === 'dark'; menu(e.currentTarget, [{ text: 'Admins', svg: 'shield', run: () => { location.hash = 'admins'; } }, { text: dark ? 'Light theme' : 'Dark theme', svg: dark ? 'sun' : 'moon', run: () => NT.flip() }, { text: 'Sign out', svg: 'out', run: async () => { await api('/logout', { method: 'POST' }).catch(() => {}); location.replace('/'); } }]); };
   window.onhashchange = route; const booted = NT.loading(main);

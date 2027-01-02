@@ -74,6 +74,15 @@ r.post('/resets/:id', h(req => tx(async run => {
 })));
 
 // What people reported, and what the pages noted by themselves.
+// Who has logged in, each person once, the latest first. Someone who logged out again is known by their passkey or their last visit.
+// A student without a passkey counts once they stay to look around, not while they are still setting up.
+r.get('/logins', h(async req => {
+  const l = await q(`WITH l AS (SELECT role, user_id, max(created_at) AS at FROM logins WHERE kind = 'full' OR (kind = 'setup' AND expires_at > created_at + interval '1 day') GROUP BY role, user_id),
+    a AS (SELECT 'student' AS role, s.id, s.name, s.roll, (k.id IS NOT NULL) AS ready, COALESCE(l.at, k.last_used_at, k.created_at) AS at FROM students s LEFT JOIN passkeys k ON k.student_id = s.id LEFT JOIN l ON l.role = 'student' AND l.user_id = s.id WHERE s.active
+      UNION ALL SELECT 'professor', p.id, p.name, NULL, TRUE, COALESCE(l.at, p.seen_at) FROM professors p LEFT JOIN l ON l.role = 'professor' AND l.user_id = p.id WHERE p.active)
+    SELECT a.*, count(*) OVER ()::int AS total, (count(*) FILTER (WHERE at >= date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata') OVER ())::int AS today FROM a WHERE at IS NOT NULL ORDER BY at DESC, role, id LIMIT $1`, [Math.min(5000, Math.max(1, parseInt(req.query.n, 10) || 100))]);
+  return { total: l[0]?.total || 0, today: l[0]?.today || 0, people: l.map(({ total, today, ...p }) => p) };
+}));
 r.get('/reports', h(async req => { const get = (typed, n) => q(`SELECT r.*, COALESCE(s.name, p.name, a.name) AS name, COALESCE(s.email, p.email, a.email) AS email, s.roll, EXISTS (SELECT 1 FROM passkeys k WHERE r.role = 'student' AND k.student_id = r.user_id AND k.created_at > r.at) AS keyed, ARRAY(SELECT n FROM report_images WHERE report_id = r.id ORDER BY n) AS photos FROM reports r
     LEFT JOIN students s ON r.role = 'student' AND s.id = r.user_id LEFT JOIN professors p ON r.role = 'professor' AND p.id = r.user_id LEFT JOIN admins a ON r.role = 'admin' AND a.id = r.user_id
   WHERE r.typed = $1 AND (r.done_at IS NOT NULL) = $2 ORDER BY r.at DESC LIMIT $3`, [typed, req.query.done === '1', n]); const [typed, noted] = await Promise.all([get(true, 300), get(false, 1000)]); return { typed, noted }; }));
