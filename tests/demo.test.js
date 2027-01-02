@@ -10,6 +10,7 @@ test('the examples open without a login and never ask the server', async () => {
     assert.equal(r.headers.get('x-frame-options'), who === 'student?in' ? 'SAMEORIGIN' : 'DENY'); for (const f of src) assert.equal((await get(f)).status, 200, f);
   }
   assert.match(await (await get('/demo/student')).text(), /<iframe src="\/demo\/student\?in"/); assert.match(await (await get('/demo/student', 'Android Mobile')).text(), /student\.js/);
+  const list = await get('/demo/no-list', 'Android Mobile'); assert.equal(list.status, 200); assert.equal(list.headers.get('x-robots-tag'), 'noindex'); assert.match(await list.text(), /nolist\.js/);
   assert.equal((await get('/demo/nothing')).headers.get('location'), '/'); server.closeAllConnections(); server.close();
 });
 test('the example answers everything the pages ask, and its pages lead to each other', () => {

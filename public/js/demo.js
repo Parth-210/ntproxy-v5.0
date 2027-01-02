@@ -5,7 +5,7 @@
   // The example leaves no trace: only the light or dark choice is read, and what the page wants to remember lasts until it closes.
   const theme = (() => { try { return localStorage.getItem('nt-theme'); } catch { return null; } })();
   // The professor's walkthrough opens every time the example does, but not again on the way back from the projector screen.
-  const again = performance.getEntriesByType?.('navigation')[0]?.type === 'reload', BACK = 'nt-demo-back', back = Date.now() - (real.getItem(BACK) || 0) < 9000, guided = ROLE === 'professor' && (again || !back);
+  const again = performance.getEntriesByType?.('navigation')[0]?.type === 'reload', BACK = 'nt-demo-back', back = Date.now() - (real.getItem(BACK) || 0) < 9000, guided = (ROLE === 'professor' && (again || !back)) && !/^\?dashboard\b/.test(location.search);
   real.removeItem(BACK); if (ROLE === 'projector') addEventListener('pagehide', () => real.setItem(BACK, Date.now()));
   for (const store of ['localStorage', 'sessionStorage']) { const m = new Map([['nt-theme', theme], ['nt-installed', '1'], ['nt-tour', guided ? 'again' : 'done'], ['nt-hints', guided ? 'new' : 'all'], ['nt-phone', guided ? null : 'seen'], ['nt-projector-app', '1']]); Object.defineProperty(window, store, { value: { getItem: k => m.get(k) ?? null, setItem: (k, v) => { m.set(k, String(v)); }, removeItem: k => { m.delete(k); } } }); }
   const own = (o, k, value) => Object.defineProperty(o, k, { value, configurable: true });

@@ -23,7 +23,8 @@ test('it gives up after three tries, and at once when refused', async () => {
 });
 test('Resend takes over when SES cannot send', async () => { const f = fake(403, 200); assert.equal(await send(f, BOTH), 'Resend'); assert.equal(f.calls[1].url, 'https://api.resend.com/emails'); assert.equal(JSON.parse(f.calls[1].body).html, '<b>T</b>'); });
 test('the code is in the subject, the plain words and the designed email', () => {
-  const w = require('../lib/welcome-email')('Dr. <b>Asha</b> O\'Neil', 'https://ntproxy.test'); assert.ok(!w.html.includes('<b>Asha') && w.html.includes('&#60;b&#62;Asha')); for (const x of [w.text, w.html]) assert.match(x, /ntproxy\.test\/projector/);
+  const w = require('../lib/welcome-email')('Dr. <b>Asha</b> O\'Neil', 'https://ntproxy.test'); assert.ok(!w.html.includes('<b>Asha') && w.html.includes('&#60;b&#62;Asha')); for (const x of [w.text, w.html]) { assert.match(x, /don't reply[^]*ui24cs57@iiitsurat\.ac\.in/); for (const to of ['/demo/no-list', '/demo/professor?dashboard']) assert.ok(x.includes('https://ntproxy.test' + to), to); }
+  for (const [, f] of w.html.matchAll(/src="https:\/\/ntproxy\.test(\/img\/[^"]+)"/g)) assert.ok(require('fs').existsSync(require('path').join(__dirname, '../public', f)), f);
   const e = require('../lib/code-email')('0480', 'https://ntproxy.test'); for (const x of [e.subject, e.text, e.html]) assert.match(x, /0480/);
   assert.match(e.html, /src="https:\/\/ntproxy\.test\/img\/icon-192\.png"/); assert.ok(require('fs').existsSync(require('path').join(__dirname, '../public/img/icon-192.png')));
 });
