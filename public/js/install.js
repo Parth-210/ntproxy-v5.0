@@ -9,13 +9,14 @@ const Install = (() => {
   addEventListener('beforeinstallprompt', e => { e.preventDefault(); offer = e; if (!inside) { done = false; saved(HERE, null); } });
   addEventListener('appinstalled', got);
   const steps = () => el('ol.steps', (ios ? ['Tap the Share button in your browser.', 'Scroll down and tap Add to Home Screen.', 'Tap Add in the top-right corner to finish.'] : ['Tap the three dots at the top of your browser.', 'Tap Add to Home screen or Install app.', 'Tap Install to finish.']).map(t => el('li', el('span', t))));
-  // The big screen after a scan. Its files are fetched only for it, so they never slow a scan down.
+  // The big screen after the first login and after a scan. Its files are fetched only for it, so they never slow a scan down.
   const wants = () => !done && !(Number(saved(BIG)) > Date.now() - WEEK) && typeof HTMLDialogElement !== 'undefined', zz = (ms, v) => new Promise(r => setTimeout(r, ms, v));
   const load = n => new Promise((ok, no) => { n.onload = ok; n.onerror = no; document.head.append(n); });
-  let files; const ready = () => wants() && (files ||= Promise.all([load(el('link', { rel: 'stylesheet', href: '/css/getapp.css' })), load(el('script', { src: '/js/getapp.js' }))]).then(() => true, () => { files = null; return false; }));
+  let files; const ready = () => wants() && (files ||= Promise.all([load(el('link', { rel: 'stylesheet', href: '/css/getapp.css' })), load(el('script', { src: '/js/getapp.js' })), typeof Result === 'undefined' && load(el('script', { src: '/js/result.js' }))]).then(() => true, () => { files = null; return false; }));
   return {
     // Shown after a student was marked present, then next runs. Straight on when it is installed, was put off this week, or can't load.
-    ready, async big(next, stay) { if (await Promise.race([ready(), zz(1500, false)])) GetApp(next, stay); else next(); },
+    // plain is the login's own small page, for when it can't load. Not now there does not stop the one after the first scan.
+    ready, async big(next, stay, plain) { if (await Promise.race([ready(), zz(1500, false)])) GetApp(next, stay, !!plain); else (plain || next)(); },
     ios, steps, title: 'Install NTProxy App', why: 'Add to Home Screen for fast 1-tap QR scanning.',
     can: () => !done,
     // Not now keeps it quiet for a week.

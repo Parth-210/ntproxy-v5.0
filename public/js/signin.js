@@ -64,9 +64,10 @@
     if (!Passkey.works()) return wrong();
     const e = err(), b = el('button.btn.wide', 'Set up passkey'), lock = el('p.err', { role: 'status', hidden: true, style: 'margin-top:.9rem' }, Passkey.works() ? 'No screen lock or biometrics found. Set one up in phone settings.' : '');
     b.onclick = async () => stuck(await run(b, e, async () => {
+      if (!held && Install.due()) Install.ready(); // fetched while the phone asks for the fingerprint
       let r; try { r = await Passkey.create(); }
       catch (x) { if (x.code === 'has-passkey') return returning(); if ([401, 403].includes(x.status)) return email('', 'Type your roll number once more to finish.'); Passkey.prepareCreate(); throw x; } // saved after all, or signed out meanwhile
-      mine(); r.scan ? home(r) : install();
+      mine(); if (r.scan) home(r); else await install();
     }));
     put(round('finger'), el('h1', 'Set up passkey'), el('p.sub', held ? `Use your fingerprint, face or screen lock. You will then be marked present for ${held}.` : 'Sign in with your fingerprint, face or screen lock from now on. No more codes.'), b, lock, e, early(setup)); const stuck = helped(e, () => [calm(true), Help.passkey(), stuckPage(setup), later()]);
     // Checked before the tap, and again when they come back from the settings.
@@ -98,7 +99,7 @@
     if (!Install.due()) return home();
     const later = () => { Install.later(); home(); }, b = el('button.btn.wide', Install.ios ? 'Got it' : 'Install');
     b.onclick = Install.ios ? later : async () => { if (await Install.now()) put(round('check'), el('h1', 'NTProxy is installed'), el('p.sub', 'Next time, open it from your Home Screen.'), el('button.btn.wide', { onclick: home }, 'Continue')); };
-    put(logo(88), el('h1', Install.title), el('p.sub', Install.why), Install.ios && Install.steps(), b, !Install.ios && link('Not now', later));
+    return Install.big(home, true, () => put(logo(88), el('h1', Install.title), el('p.sub', Install.why), Install.ios && Install.steps(), b, !Install.ios && link('Not now', later)));
   }
 
   // A computer that has opened the projector login once goes there from now on. /#login still opens this one, and logging in here ends it.
